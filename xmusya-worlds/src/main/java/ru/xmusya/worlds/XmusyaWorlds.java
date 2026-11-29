@@ -26,21 +26,19 @@ import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.potion.PotionEffect;
-import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -110,6 +108,7 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
 
     private BukkitTask scanTask;
     private BukkitTask saveTask;
+    private BukkitTask voidTask;
     private YamlConfiguration players;
     private File playersFile;
     private boolean playersDirty = false;
@@ -161,6 +160,7 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
     public void onDisable() {
         if (scanTask != null) scanTask.cancel();
         if (saveTask != null) saveTask.cancel();
+        if (voidTask != null) voidTask.cancel();
         savePlayers();
     }
 
@@ -221,6 +221,7 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
         endSharedWorld = c.getString("end.shared-world", "world_the_end");
         endEnterMsg = c.getString("end.enter-message", "");
         endExitMsg = c.getString("end.exit-message", "");
+        endSpawn = null; // сброс, если секцию убрали из конфига
         ConfigurationSection es = c.getConfigurationSection("end.spawn");
         if (es != null) {
             endSpawn = new Location(null,
@@ -266,6 +267,16 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
         }
 
         buildPortalIndex();
+        rebuildNameMap();
+    }
+
+    /** Реальное Bukkit-имя мира → конфиг (перестраивается и при /worlds reload). */
+    private void rebuildNameMap() {
+        worldNameToCfg.clear();
+        for (WorldCfg cfg : worldCfgs.values()) {
+            World w = worldOf(cfg.folder);
+            if (w != null) worldNameToCfg.put(w.getName(), cfg);
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -341,8 +352,20 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
                         + " будет без датапака.");
                 return;
             }
-            boolean changed = copy(in, out);
-            getLogger().info((changed ? "Датапак записан: " : "Датапак уже на месте: ") + out.getPath());
+            byte[] data = in.readAllBytes();
+            // не перезаписываем, если пак на месте и не отличается — иначе затрутся
+            // ручные правки пака прямо на сервере
+            if (out.isFile()) {
+                try {
+                    if (java.util.Arrays.equals(Files.readAllBytes(out.toPath()), data)) {
+                        getLogger().info("Датапак уже на месте: " + out.getPath());
+                        return;
+                    }
+                } catch (IOException ignored) {
+                }
+            }
+            Files.write(out.toPath(), data);
+            getLogger().info("Датапак записан: " + out.getPath());
         } catch (IOException ex) {
             getLogger().warning("Не удалось установить датапак " + resource + ": " + ex.getMessage());
         }
@@ -356,12 +379,6 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
         }
         File data = getDataFolder();
         return new File(data.getParentFile().getParentFile(), ".");
-    }
-
-    private static boolean copy(InputStream in, File out) throws IOException {
-        out.getParentFile().mkdirs();
-        Files.copy(in, out.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        return true;
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -448,11 +465,7 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
         }
 
         // карта реальное Bukkit-имя → конфиг (для датапак-измерений имя иное)
-        worldNameToCfg.clear();
-        for (WorldCfg cfg : worldCfgs.values()) {
-            World w = worldOf(cfg.folder);
-            if (w != null) worldNameToCfg.put(w.getName(), cfg);
-        }
+        rebuildNameMap();
     }
 
     /** Ставит обсидиановую платформу 5×5 в Энде (как ваниль), чтобы игрок не падал в бездну. */
@@ -588,9 +601,13 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
                 long cd = inside.cooldown * 50L;
                 if (now - last >= cd && !Boolean.TRUE.equals(pendingTp.get(p.getUniqueId()))) {
                     triggerPortal(p, inside);
+                    // запоминаем только после реального вызова: если игрок стоит в портале
+                    // во время кулдауна — после кулдауна телепорт сработает, не выходя
+                    lastPortal.put(p.getUniqueId(), id);
                 }
+            } else if (id == null) {
+                lastPortal.remove(p.getUniqueId());
             }
-            lastPortal.put(p.getUniqueId(), id);
         }
     }
 
@@ -630,10 +647,11 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
         }
 
         Runnable doTp = () -> {
+            pendingTp.remove(p.getUniqueId());
+            if (!p.isOnline()) return; // игрок вышел за время задержки — не телепортируем и не пишем в карты
             Location dest = resolveTarget(p, portal, tw);
             p.teleport(dest);
             if (!portal.message.isEmpty()) msg(p, portal.message);
-            pendingTp.remove(p.getUniqueId());
             lastPortal.put(p.getUniqueId(), portal.id);
         };
         if (portalDelay > 0) {
@@ -679,7 +697,16 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
         }
         // Выход из Энда (источник — THE_END): возврат в мир-источник.
         if (from.getEnvironment() == World.Environment.THE_END) {
-            String originName = endOrigin.get(e.getPlayer().getUniqueId());
+            UUID pid = e.getPlayer().getUniqueId();
+            String originName = endOrigin.remove(pid);
+            if (originName == null) {
+                // игрок выходил из сервера в Энде — достаём мир-источник из players.yml
+                originName = players.getString("players." + pid + ".end-origin");
+                if (originName != null) {
+                    players.set("players." + pid + ".end-origin", null);
+                    playersDirty = true;
+                }
+            }
             World origin = originName == null ? null : Bukkit.getWorld(originName);
             if (origin == null) origin = Bukkit.getWorlds().get(0);
             Location dest;
@@ -687,7 +714,6 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
             dest = mem != null ? mem : origin.getSpawnLocation().clone();
             dest.setWorld(origin);
             e.setTo(dest);
-            endOrigin.remove(e.getPlayer().getUniqueId());
             if (!endExitMsg.isEmpty()) msg(e.getPlayer(), endExitMsg);
         }
     }
@@ -749,7 +775,14 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
         lastPortal.remove(id);
         lastTrigger.remove(id);
         pendingTp.remove(id);
-        endOrigin.remove(id);
+        deathWorld.remove(id);
+        // мир-источник Энда переносим в players.yml — чтобы выход из Энда
+        // работал и после перезахода
+        String eo = endOrigin.remove(id);
+        if (eo != null) {
+            players.set("players." + id + ".end-origin", eo);
+            playersDirty = true;
+        }
         // НЕ пишем players.yml на каждый выход (фриз диска на телефоне) —
         // сброс по dirty-флагу в автосейве (каждые 30с) и в onDisable.
     }
@@ -757,6 +790,11 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
     @EventHandler
     public void onJoin(PlayerJoinEvent e) {
         Player p = e.getPlayer();
+        // восстановить мир-источник Энда (если игрок вышел из сервера в Энде)
+        String eo = players.getString("players." + p.getUniqueId() + ".end-origin");
+        if (eo != null && Bukkit.getWorld(eo) != null) {
+            endOrigin.put(p.getUniqueId(), eo);
+        }
         if (!p.hasPlayedBefore()) {
             String folder = worldKeyToFolder.get(defaultWorld);
             World w = worldOf(folder);
@@ -793,31 +831,37 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onRespawn(PlayerRespawnEvent e) {
-        if (!respawnInDeathWorld) return;
         Player p = e.getPlayer();
+        // убираем запись ВСЕГДА (даже если respawn-in-death-world выключен) — иначе утечка
         String wname = deathWorld.remove(p.getUniqueId());
+        if (!respawnInDeathWorld) return;
         World w = wname == null ? null : Bukkit.getWorld(wname);
         if (w == null) return; // не наш мир — ванильное поведение
         // Ваниль сама решает: кровать → кровать, без кровати → спавн мира.
         // Не вмешиваемся, если цель уже в мире смерти.
         Location v = e.getRespawnLocation();
         if (v != null && w.equals(v.getWorld())) return;
-        // Кровать в другом мире — респавним в мире смерти на спавне (безопасная высота)
+        // Кровать в другом мире — респавним в мире смерти на спавне.
+        // Спавн уже безопасный (выставлен при старте), getHighestBlockYAt НЕ зовём —
+        // может синхронно сгенерировать чанк и подвесить сервер.
         Location dest = w.getSpawnLocation().clone();
-        int top = w.getHighestBlockYAt(dest.getBlockX(), dest.getBlockZ());
-        if (dest.getY() <= top + 1) dest.setY(top + 1); // не тонем в земле, но и не роняем с высоты
         dest.setWorld(w);
         e.setRespawnLocation(dest);
     }
 
-    /** Левитация при падении в пустоту (проверка раз в 10 тиков). */
+    /** Левитация/телепорт при падении в пустоту (проверка раз в 10 тиков). */
     private void startVoidTask() {
-        if (!voidLevitation) return;
-        Bukkit.getScheduler().runTaskTimer(this, () -> {
+        if (voidTask != null) { voidTask.cancel(); voidTask = null; }
+        if (!voidLevitation && !voidTeleport) return;
+        voidTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
             World hub = voidOnlyHub ? worldOf(worldKeyToFolder.get(defaultWorld)) : null;
             for (Player p : Bukkit.getOnlinePlayers()) {
                 if (voidOnlyHub && !p.getWorld().equals(hub)) continue;
-                if (p.getLocation().getY() < voidMinY) {
+                if (p.getLocation().getY() >= voidMinY) continue;
+                if (voidTeleport) {
+                    // телепорт на спавн мира вместо левитации
+                    p.teleport(p.getWorld().getSpawnLocation().clone());
+                } else if (voidLevitation) {
                     p.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION,
                             voidLevitationTicks, voidLevitationAmp, false, false, false));
                 }
@@ -847,16 +891,28 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
         return false;
     }
 
+    /** Подкоманды, доступные только админам (permission xmusyaworlds.admin). */
+    private static final Set<String> ADMIN_SUBS =
+            Set.of("reload", "tp", "setspawn", "reset", "datapacks");
+
     private boolean onWorldsCommand(CommandSender s, String[] args) {
         if (args.length == 0) {
             msg(s, "&6/worlds &7reload | list | datapacks | tp <world> [игрок] | spawn <world> | setspawn <world> | reset <world>");
             return true;
         }
         String sub = args[0].toLowerCase();
+        // админские подкоманды — только с правом (иначе любой игрок мог бы
+        // менять спавн, телепортировать других и удалять миры)
+        if (ADMIN_SUBS.contains(sub)
+                && s instanceof Player p && !p.hasPermission("xmusyaworlds.admin")) {
+            msg(p, "&cНет прав.");
+            return true;
+        }
         switch (sub) {
             case "reload" -> {
                 loadConfig();
                 startScanTask();
+                startVoidTask();
                 msg(s, "&aКонфиг перезагружен.");
             }
             case "list" -> {
@@ -913,18 +969,26 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
             }
             case "reset" -> {
                 if (args.length < 2) { msg(s, "&c/worlds reset <world>"); return true; }
-                String folder = worldKeyToFolder.get(args[1]);
-                if (folder == null && Bukkit.getWorld(args[1]) != null) folder = args[1];
-                if (folder == null) { msg(s, "&cМир не найден: " + args[1]); return true; }
-                World w = Bukkit.getWorld(folder);
-                if (w != null) {
-                    msg(s, "&cМир " + folder + " загружен. Останови сервер и удали папку вручную.");
+                if (findWorld(args[1]) != null) {
+                    msg(s, "&cМир " + args[1] + " загружен. Останови сервер и удали папку вручную.");
                     return true;
                 }
-                File dir = new File(worldContainer(), folder);
-                if (!dir.isDirectory()) { msg(s, "&cПапка не найдена: " + folder); return true; }
-                if (!deleteDir(dir)) { msg(s, "&cНе удалось удалить " + folder); return true; }
-                msg(s, "&aПапка " + folder + " удалена. При следующем старте мир пересоздастся.");
+                String folder = worldKeyToFolder.get(args[1]);
+                if (folder == null) folder = args[1];
+                // датапак-измерения лежат не в <container>/<folder>, а в
+                // world/dimensions/{xmusya,minecraft}/<folder>
+                File container = worldContainer();
+                String main = mainWorldFolder();
+                File[] cands = {
+                        new File(container, folder),
+                        new File(container, main + "/dimensions/xmusya/" + folder),
+                        new File(container, main + "/dimensions/minecraft/" + folder),
+                };
+                File dir = null;
+                for (File c : cands) if (c.isDirectory()) { dir = c; break; }
+                if (dir == null) { msg(s, "&cПапка не найдена: " + folder); return true; }
+                if (!deleteDir(dir)) { msg(s, "&cНе удалось удалить " + dir.getPath()); return true; }
+                msg(s, "&aПапка " + dir.getPath() + " удалена. При следующем старте мир пересоздастся.");
             }
             default -> msg(s, "&cНеизвестная подкоманда.");
         }

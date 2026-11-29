@@ -1,5 +1,5 @@
 name: xmusya-worlds
-version: 1.0.9
+version: 1.0.10
 main: ru.xmusya.worlds.XmusyaWorlds
 api-version: '1.21'
 description: Multi-world hub with portals, shared End and per-world position memory
@@ -8,7 +8,7 @@ website: https://github.com/xmusya
 commands:
   worlds:
     description: xmusya-worlds admin and info commands
-    usage: /worlds reload | list | tp <world> [player] | spawn <world> | setspawn <world>
+    usage: /worlds reload | list | datapacks | tp <world> [player] | spawn <world> | setspawn <world> | reset <world>
     aliases: [world, xw]
   hub:
     description: Return to the hub world
