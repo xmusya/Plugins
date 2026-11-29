@@ -16,6 +16,7 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Ageable;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.FishHook;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.LivingEntity;
@@ -25,7 +26,9 @@ import org.bukkit.entity.Sheep;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.EntitySpawnEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.inventory.FurnaceStartSmeltEvent;
 import org.bukkit.event.player.PlayerShearEntityEvent;
@@ -35,11 +38,14 @@ import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * xma (xmusya-additions) — «vanilla+» ускорения для Paper/Leaf 26.3.
@@ -84,9 +90,22 @@ public final class XMA extends JavaPlugin implements Listener {
     private final List<Outcome> outcomes = new ArrayList<>();
     private final Random rng = new Random();
 
+    private boolean botsEnabled;
+    private String botTag;
+    private double botRadius;
+    private int botDelayTicks;
+    private boolean botKillOnSpawn;
+    private boolean botKillOnEnter;
+    private boolean llamaNoLeather;
+    private boolean ironGolemNoPoppy;
+    private double ironGolemPoppyChance;
+    /** UUID торговца → момент (мс), когда впервые попал в радиус бота. */
+    private final Map<UUID, Long> botTraderSeen = new HashMap<>();
+
     private BukkitTask hopperTask;
     private BukkitTask brewTask;
     private BukkitTask babyTask;
+    private BukkitTask botTask;
 
     @Override
     public void onEnable() {
@@ -146,6 +165,17 @@ public final class XMA extends JavaPlugin implements Listener {
         barterEnabled = c.getBoolean("barter.enabled", true);
         barterPlayerRadius = Math.max(0.0, c.getDouble("barter.player-radius", 24.0));
         loadOutcomes(c);
+
+        botsEnabled = c.getBoolean("bots.enabled", true);
+        botTag = c.getString("bots.tag", "bot");
+        botRadius = Math.max(1.0, c.getDouble("bots.radius", 32.0));
+        botDelayTicks = Math.max(0, c.getInt("bots.delay-ticks", 0));
+        botKillOnSpawn = c.getBoolean("bots.kill-on-spawn", true);
+        botKillOnEnter = c.getBoolean("bots.kill-on-enter", true);
+        llamaNoLeather = c.getBoolean("bots.llama-no-leather", true);
+
+        ironGolemNoPoppy = c.getBoolean("iron-golem.no-poppy", true);
+        ironGolemPoppyChance = Math.max(0.0, Math.min(1.0, c.getDouble("iron-golem.poppy-drop-chance", 0.0)));
     }
 
     /** Простой взвешенный лут-предмет. */
@@ -227,12 +257,18 @@ public final class XMA extends JavaPlugin implements Listener {
                 @Override public void run() { growBabies(); }
             }.runTaskTimer(this, 20L, babyInterval);
         }
+        if (botsEnabled) {
+            botTask = new BukkitRunnable() {
+                @Override public void run() { removeTradersNearBots(); }
+            }.runTaskTimer(this, 20L, 20L);
+        }
     }
 
     private void stopTasks() {
         if (hopperTask != null) { hopperTask.cancel(); hopperTask = null; }
         if (brewTask != null) { brewTask.cancel(); brewTask = null; }
         if (babyTask != null) { babyTask.cancel(); babyTask = null; }
+        if (botTask != null) { botTask.cancel(); botTask = null; }
     }
 
     /**
@@ -287,6 +323,49 @@ public final class XMA extends JavaPlugin implements Listener {
                 }
             }
         }
+    }
+
+    /** Убивает вошедших в радиус торговцев (после delay-ticks). kill-on-enter. */
+    private void removeTradersNearBots() {
+        if (botTag == null || botTag.isBlank()) return;
+        long now = System.currentTimeMillis();
+        long delayMs = botDelayTicks * 50L;
+        Set<UUID> seen = new HashSet<>();
+        for (World world : Bukkit.getWorlds()) {
+            if (!worldOk(world)) continue;
+            for (Player p : world.getPlayers()) {
+                if (!p.getScoreboardTags().contains(botTag)) continue;
+                for (Entity e : p.getNearbyEntities(botRadius, botRadius, botRadius)) {
+                    if (e.getType() != EntityType.WANDERING_TRADER) continue;
+                    UUID id = e.getUniqueId();
+                    seen.add(id);
+                    if (!botKillOnEnter) continue;
+                    long since = botTraderSeen.computeIfAbsent(id, k -> now);
+                    if (now - since >= delayMs) {
+                        e.remove();
+                        botTraderSeen.remove(id);
+                        seen.remove(id);
+                    }
+                }
+            }
+        }
+        // чистим «зависшие» записи (торговец ушёл/умер/вышел из радиуса)
+        botTraderSeen.keySet().removeIf(id -> {
+            if (!seen.contains(id)) return true;
+            Entity ent = Bukkit.getEntity(id);
+            return ent == null || !ent.isValid();
+        });
+    }
+
+    /** Есть ли игрок с тегом bot в радиусе от точки. */
+    private boolean nearBot(Location loc) {
+        if (botTag == null || botTag.isBlank()) return false;
+        World w = loc.getWorld();
+        if (w == null) return false;
+        for (Entity e : w.getNearbyEntities(loc, botRadius, botRadius, botRadius)) {
+            if (e instanceof Player p && p.getScoreboardTags().contains(botTag)) return true;
+        }
+        return false;
     }
 
     // ── события ─────────────────────────────────────────────────────────
@@ -345,6 +424,29 @@ public final class XMA extends JavaPlugin implements Listener {
         } else {
             loc.getWorld().dropItem(loc, out);
         }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onDeath(EntityDeathEvent e) {
+        if (!ironGolemNoPoppy && !llamaNoLeather) return;
+        EntityType type = e.getEntityType();
+        if (ironGolemNoPoppy && type == EntityType.IRON_GOLEM) {
+            // poppy-drop-chance = шанс, что мак уцелеет; иначе убираем
+            if (rng.nextDouble() >= ironGolemPoppyChance) {
+                e.getDrops().removeIf(it -> it != null && it.getType() == Material.POPPY);
+            }
+        } else if (llamaNoLeather && type == EntityType.TRADER_LLAMA) {
+            e.getDrops().removeIf(it -> it != null && it.getType() == Material.LEATHER);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawn(EntitySpawnEvent e) {
+        if (!botsEnabled || !botKillOnSpawn) return;
+        if (e.getEntityType() != EntityType.WANDERING_TRADER) return;
+        World w = e.getLocation().getWorld();
+        if (w == null || !worldOk(w)) return;
+        if (nearBot(e.getLocation())) e.setCancelled(true);
     }
 
     private Player nearestPlayer(Location loc, double radius) {

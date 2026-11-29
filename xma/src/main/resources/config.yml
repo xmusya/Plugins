@@ -87,3 +87,27 @@ barter:
     - { item: minecraft:iron_nugget,         weight: 10, min: 10, max: 36 }
     - { item: minecraft:ender_pearl,         weight: 10, min: 2, max: 4 }
     - { item: minecraft:dried_ghast,         weight: 10 }
+
+# ── БОТЫ: НЕТ СТРАНСТВУЮЩИХ ТОРГОВЦЕВ РЯДОМ ─────────────────────────────
+# Игроки с указанным scoreboard-тегом не видят рядом странствующих торговцев.
+# Тег ставится: /tag <ник> add bot.
+#   radius        — радиус смерти (блоки).
+#   delay-ticks   — сколько тиков торговец живёт после попадания в радиус (0 = сразу).
+#   kill-on-spawn — убивать тех, кто ЗАСПАВНИЛСЯ внутри радиуса (сразу).
+#   kill-on-enter — убивать тех, кто ВОШЁЛ в радиус (после delay-ticks).
+#   llama-no-leather — ла́мбы торговцев не роняют кожу.
+bots:
+  enabled: true
+  tag: bot
+  radius: 32
+  delay-ticks: 0
+  kill-on-spawn: true
+  kill-on-enter: true
+  llama-no-leather: true
+
+# ── ЖЕЛЕЗНЫЙ ГОЛЕМ: БЕЗ МАКА ────────────────────────────────────────────
+# no-poppy — включить фичу. poppy-drop-chance — шанс, что мак ВСЁ-ТАКИ упадёт
+# (0.0 = никогда, 1.0 = всегда как в ванили). Цветок-мак не трогается.
+iron-golem:
+  no-poppy: true
+  poppy-drop-chance: 0.0
