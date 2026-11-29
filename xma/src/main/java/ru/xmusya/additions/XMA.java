@@ -20,6 +20,7 @@ import org.bukkit.entity.EntityType;
 import org.bukkit.entity.FishHook;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Minecart;
 import org.bukkit.entity.Piglin;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Sheep;
@@ -36,6 +37,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.Vector;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -102,10 +104,17 @@ public final class XMA extends JavaPlugin implements Listener {
     /** UUID торговца → момент (мс), когда впервые попал в радиус бота. */
     private final Map<UUID, Long> botTraderSeen = new HashMap<>();
 
+    private boolean minecartsEnabled;
+    private double minecartBase;
+    private double minecartAdd;
+    /** UUID вагонетки → [lastX, lastZ, накопленные блоки]. */
+    private final Map<UUID, double[]> minecartState = new HashMap<>();
+
     private BukkitTask hopperTask;
     private BukkitTask brewTask;
     private BukkitTask babyTask;
     private BukkitTask botTask;
+    private BukkitTask minecartTask;
 
     @Override
     public void onEnable() {
@@ -176,6 +185,10 @@ public final class XMA extends JavaPlugin implements Listener {
 
         ironGolemNoPoppy = c.getBoolean("iron-golem.no-poppy", true);
         ironGolemPoppyChance = Math.max(0.0, Math.min(1.0, c.getDouble("iron-golem.poppy-drop-chance", 0.0)));
+
+        minecartsEnabled = c.getBoolean("minecarts.enabled", true);
+        minecartBase = Math.max(0.0, c.getDouble("minecarts.base-multiplier", 1.0));
+        minecartAdd = Math.max(0.0, c.getDouble("minecarts.add-multiplier", 0.0));
     }
 
     /** Простой взвешенный лут-предмет. */
@@ -262,6 +275,11 @@ public final class XMA extends JavaPlugin implements Listener {
                 @Override public void run() { removeTradersNearBots(); }
             }.runTaskTimer(this, 20L, 20L);
         }
+        if (minecartsEnabled && (minecartBase != 1.0 || minecartAdd > 0.0)) {
+            minecartTask = new BukkitRunnable() {
+                @Override public void run() { tickMinecarts(); }
+            }.runTaskTimer(this, 1L, 1L);
+        }
     }
 
     private void stopTasks() {
@@ -269,6 +287,8 @@ public final class XMA extends JavaPlugin implements Listener {
         if (brewTask != null) { brewTask.cancel(); brewTask = null; }
         if (babyTask != null) { babyTask.cancel(); babyTask = null; }
         if (botTask != null) { botTask.cancel(); botTask = null; }
+        if (minecartTask != null) { minecartTask.cancel(); minecartTask = null; }
+        minecartState.clear();
     }
 
     /**
@@ -355,6 +375,49 @@ public final class XMA extends JavaPlugin implements Listener {
             Entity ent = Bukkit.getEntity(id);
             return ent == null || !ent.isValid();
         });
+    }
+
+    /** Вагонетки: base — потолок скорости (0=стоп,1=ваниль), add — разгон за блок. */
+    private void tickMinecarts() {
+        final double vanillaMax = 0.4;
+        double max = Math.max(0.0, vanillaMax * minecartBase);
+        Set<UUID> seen = new HashSet<>();
+        for (World world : Bukkit.getWorlds()) {
+            if (!worldOk(world)) continue;
+            for (Minecart mc : world.getEntitiesByClass(Minecart.class)) {
+                UUID id = mc.getUniqueId();
+                seen.add(id);
+                if (mc.getMaxSpeed() != max) mc.setMaxSpeed(max);
+                Location loc = mc.getLocation();
+                double x = loc.getX(), z = loc.getZ();
+                double[] st = minecartState.computeIfAbsent(id, k -> new double[]{x, z, 0.0});
+                double dx = x - st[0], dz = z - st[1];
+                double dist = Math.sqrt(dx * dx + dz * dz);
+                st[0] = x; st[1] = z;
+                if (dist > 0.0) st[2] += dist;
+
+                if (minecartAdd <= 0.0 || max <= 0.0) { st[2] = 0.0; continue; }
+
+                Vector v = mc.getVelocity();
+                double vx = v.getX(), vz = v.getZ();
+                double oldSpeed = Math.sqrt(vx * vx + vz * vz);
+                if (oldSpeed < 1.0e-4) { st[2] = 0.0; continue; }
+
+                double speed = oldSpeed;
+                boolean changed = false;
+                while (st[2] >= 1.0 && speed < max) {
+                    st[2] -= 1.0;
+                    speed = Math.min(max, speed + minecartAdd);
+                    changed = true;
+                }
+                if (st[2] > 1.0) st[2] = 1.0; // не копим «залп» после лага
+                if (changed) {
+                    double dirx = vx / oldSpeed, dirz = vz / oldSpeed;
+                    mc.setVelocity(new Vector(dirx * speed, v.getY(), dirz * speed));
+                }
+            }
+        }
+        minecartState.keySet().removeIf(id -> !seen.contains(id));
     }
 
     /** Есть ли игрок с тегом bot в радиусе от точки. */
