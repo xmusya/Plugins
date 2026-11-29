@@ -311,6 +311,13 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
         }
     }
 
+    /** Ключ мира из конфига (hub/cave/…) или папка → Bukkit-мир (в т.ч. датапак-измерения). */
+    private World findWorld(String key) {
+        World w = worldOf(worldKeyToFolder.get(key));
+        if (w == null) w = worldOf(key);
+        return w;
+    }
+
     /**
      * Синхронизация датапаков: копирует .zip из папки datapacks мира-источника
      * (по умолчанию основной мир) во все остальные миры. Так «быстрые счастливые
@@ -791,9 +798,14 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
         String wname = deathWorld.remove(p.getUniqueId());
         World w = wname == null ? null : Bukkit.getWorld(wname);
         if (w == null) return; // не наш мир — ванильное поведение
-        Location dest;
-        Location mem = rememberPositions ? loadPos(p.getUniqueId(), wname) : null;
-        dest = mem != null ? mem : w.getSpawnLocation().clone();
+        // Ваниль сама решает: кровать → кровать, без кровати → спавн мира.
+        // Не вмешиваемся, если цель уже в мире смерти.
+        Location v = e.getRespawnLocation();
+        if (v != null && w.equals(v.getWorld())) return;
+        // Кровать в другом мире — респавним в мире смерти на спавне (безопасная высота)
+        Location dest = w.getSpawnLocation().clone();
+        int top = w.getHighestBlockYAt(dest.getBlockX(), dest.getBlockZ());
+        if (dest.getY() <= top + 1) dest.setY(top + 1); // не тонем в земле, но и не роняем с высоты
         dest.setWorld(w);
         e.setRespawnLocation(dest);
     }
@@ -868,18 +880,23 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
             }
             case "spawn" -> {
                 if (args.length < 2) { msg(s, "&c/worlds spawn <world>"); return true; }
-                World w = Bukkit.getWorld(args[1]);
+                World w = findWorld(args[1]);
                 if (w == null) { msg(s, "&cМир не найден."); return true; }
                 if (!(s instanceof Player p)) { msg(s, "&cТолько игрок."); return true; }
-                w.setSpawnLocation(p.getLocation());
-                msg(s, "&aСпавн мира " + args[1] + " установлен.");
+                if (rememberPositions) savePos(p);
+                p.teleport(w.getSpawnLocation().clone());
+                msg(s, "&7Телепорт к спавну мира &f" + args[1] + " &7(" + fmt(w.getSpawnLocation()) + ")");
             }
             case "setspawn" -> {
                 if (args.length < 2) { msg(s, "&c/worlds setspawn <world>"); return true; }
-                World w = Bukkit.getWorld(args[1]);
+                World w = findWorld(args[1]);
                 if (w == null) { msg(s, "&cМир не найден."); return true; }
-                w.setSpawnLocation(w.getSpawnLocation());
-                msg(s, "&aСпавн мира " + args[1] + ": " + fmt(w.getSpawnLocation()));
+                if (!(s instanceof Player p)) { msg(s, "&cТолько игрок."); return true; }
+                w.setSpawnLocation(p.getLocation());
+                // для датапак-миров спавн переприменяется при каждом старте — обновляем и конфиг-модель
+                WorldCfg wc = worldCfgs.get(worldKeyToFolder.getOrDefault(args[1], args[1]));
+                if (wc != null) wc.spawn = p.getLocation().clone();
+                msg(s, "&aСпавн мира &f" + args[1] + " &aустановлен: &f" + fmt(p.getLocation()));
             }
             case "datapacks" -> {
                 File container = worldContainer();
