@@ -1,0 +1,89 @@
+# ╔══════════════════════════════════════════════════════════════════════╗
+# ║  xma  (xmusya-additions)  —  «vanilla+» ускорения для Paper/Leaf 26.3.   ║
+# ║  Печки, зельеварка, хопперы, рыбалка, овцы, дети, рост, бартер.       ║
+# ║  После правок — /xma reload. Всё дизейблится отсюда.                  ║
+# ╚══════════════════════════════════════════════════════════════════════╝
+
+# Миры, где работают ускорения. Пустой список [] = на ВСЕХ мирах.
+# Пример: только выживание и ферма:
+#   worlds: [world, world_farm]
+worlds:
+  - world
+  - world_farm
+
+# ── ПЕЧКИ / ДОМЕННАЯ / КОПТИЛЬНЯ ─────────────────────────────────────────
+# Ускоряет плавку: cookTime делится на multiplier. 2.0 = в 2 раза быстрее.
+furnaces:
+  enabled: true
+  multiplier: 6.0
+
+# ── ЗЕЛЬЕВАРКА ──────────────────────────────────────────────────────────
+# Таймер варки (400 тиков) принудительно опускается до 400/multiplier,
+# дальше ваниль сама завершает варку. 2.0 = в 2 раза быстрее.
+brewing:
+  enabled: true
+  multiplier: 2.0
+  scan-interval-ticks: 10   # как часто проверять зельеварки (реже = меньше нагрузка)
+
+# ── ХОППЕРЫ ─────────────────────────────────────────────────────────────
+# Кулдаун передачи ставится в transfer-cooldown (ваниль 8).
+# 0 = каждый тик, 2 = ~в 4 раза быстрее. scan-chunk-radius — радиус чанков
+# вокруг игроков, где трогаем хопперы (меньше = легче для слабого сервера).
+hoppers:
+  enabled: true
+  transfer-cooldown: 4
+  scan-interval-ticks: 5
+  scan-chunk-radius: 3
+
+# ── РЫБАЛКА ─────────────────────────────────────────────────────────────
+# Базовое время поклёвки делится на multiplier. Стакается с зачарованием
+# «Приманка» (Lure) — оно продолжает работать поверх.
+fishing:
+  enabled: true
+  multiplier: 2.0
+
+# ── ОВЦЫ: РОСТ ШЕРСТИ ───────────────────────────────────────────────────
+# После стрижки шерсть отрастает сама через regrow-ticks (ваниль: овца должна
+# поесть траву). 100 тиков = 5 сек.
+sheep:
+  enabled: true
+  regrow-ticks: 80
+
+# ── ДЕТЁНЫШИ: РОСТ ──────────────────────────────────────────────────────
+# Каждые interval-ticks всем детёнышам рядом с игроками добавляется age-step
+# к возрасту (0 = уже взрослый). -24000 новорождённый → 0. 1000/20 ≈ 24 сек.
+babies:
+  enabled: true
+  interval-ticks: 20
+  age-step: 1000
+
+# ── РАСТЕНИЯ: УРОЖАЙ / ТРАВА / ЛИСТВА ───────────────────────────────────
+# randomTickSpeed (ваниль 3). Влияет на рост урожая, травы, листвы, лёд и т.п.
+# во ВСЕХ мирах из списка worlds. 6 = быстрее, но всё ещё ванильно.
+crops:
+  enabled: true
+  random-tick-speed: 6
+
+# ── БАРТЕР ПИГЛИНЫ (МГНОВЕННЫЙ) ─────────────────────────────────────────
+# Пиглин подбирает золото → вместо долгой анимации лут выдаётся сразу.
+# Если рядом (player-radius) есть игрок — лут ему, иначе падает у пигина.
+# outcomes — взвешенный список (по умолчанию повторяет ванильный бартер).
+barter:
+  enabled: true
+  instant: true
+  player-radius: 24
+  outcomes:
+    - { item: minecraft:obsidian,            weight: 40 }
+    - { item: minecraft:crying_obsidian,     weight: 40, min: 1, max: 3 }
+    - { item: minecraft:fire_charge,         weight: 40 }
+    - { item: minecraft:leather,             weight: 40, min: 2, max: 4 }
+    - { item: minecraft:soul_sand,           weight: 40, min: 2, max: 8 }
+    - { item: minecraft:nether_brick,        weight: 40, min: 2, max: 8 }
+    - { item: minecraft:spectral_arrow,      weight: 40, min: 6, max: 12 }
+    - { item: minecraft:gravel,              weight: 40, min: 8, max: 16 }
+    - { item: minecraft:blackstone,          weight: 40, min: 8, max: 16 }
+    - { item: minecraft:string,              weight: 20, min: 3, max: 9 }
+    - { item: minecraft:quartz,              weight: 20, min: 5, max: 12 }
+    - { item: minecraft:iron_nugget,         weight: 10, min: 10, max: 36 }
+    - { item: minecraft:ender_pearl,         weight: 10, min: 2, max: 4 }
+    - { item: minecraft:dried_ghast,         weight: 10 }

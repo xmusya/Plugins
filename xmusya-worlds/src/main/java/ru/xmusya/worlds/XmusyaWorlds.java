@@ -20,6 +20,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import com.destroystokyo.paper.event.player.PlayerPostRespawnEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerPortalEvent;
@@ -768,6 +769,31 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
                 (float) players.getDouble(base + ".pitch"));
     }
 
+    /** Кровать игрока (null = нет кровати) → строка для players.yml. */
+    private static String serializeLoc(Location l) {
+        if (l == null) return "";
+        return l.getWorld().getName() + ";" + l.getX() + ";" + l.getY() + ";"
+                + l.getZ() + ";" + l.getYaw() + ";" + l.getPitch();
+    }
+
+    /** Обратно из строки; мир кровати берём из первого поля (своё измерение). */
+    private static Location deserializeLoc(String s) {
+        if (s == null || s.isEmpty()) return null;
+        try {
+            String[] p = s.split(";");
+            if (p.length < 4) return null;
+            World w = Bukkit.getWorld(p[0]);
+            if (w == null) return null; // мир кровати не загружен — пусть вызывающий решит
+            return new Location(w,
+                    Double.parseDouble(p[1]), Double.parseDouble(p[2]),
+                    Double.parseDouble(p[3]),
+                    p.length >= 6 ? Float.parseFloat(p[4]) : 0f,
+                    p.length >= 6 ? Float.parseFloat(p[5]) : 0f);
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
     @EventHandler
     public void onQuit(PlayerQuitEvent e) {
         if (rememberPositions) savePos(e.getPlayer());
@@ -826,27 +852,83 @@ public final class XmusyaWorlds extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onDeath(PlayerDeathEvent e) {
-        deathWorld.put(e.getEntity().getUniqueId(), e.getEntity().getWorld().getName());
+        Player p = e.getEntity();
+        String worldName = p.getWorld().getName();
+        deathWorld.put(p.getUniqueId(), worldName);
+        if (respawnInDeathWorld) {
+            // запоминаем респавн-точку СРАЗУ (пока игрок онлайн и знаем кровать/спавн):
+            // при смерти в Нижнем мире/Энде ваниль ALWAYS респавнит в спавн мира,
+            // поэтому на PlayerRespawnEvent полагаться нельзя
+            players.set("players." + p.getUniqueId() + ".respawn",
+                    serializeLoc(p.getBedSpawnLocation()));
+            playersDirty = true;
+        }
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     public void onRespawn(PlayerRespawnEvent e) {
         Player p = e.getPlayer();
-        // убираем запись ВСЕГДА (даже если respawn-in-death-world выключен) — иначе утечка
         String wname = deathWorld.remove(p.getUniqueId());
         if (!respawnInDeathWorld) return;
         World w = wname == null ? null : Bukkit.getWorld(wname);
         if (w == null) return; // не наш мир — ванильное поведение
-        // Ваниль сама решает: кровать → кровать, без кровати → спавн мира.
-        // Не вмешиваемся, если цель уже в мире смерти.
+        // кровать (в СВОЁМ измерении) важнее мира смерти
+        Location bed = takeRespawn(p.getUniqueId(), w);
+        if (bed != null) {
+            e.setRespawnLocation(bed);
+            return;
+        }
+        // кровати нет: уводим из Ада/Энда (там спавн смертельно опасен),
+        // в обычных мирах — спавн мира смерти
         Location v = e.getRespawnLocation();
-        if (v != null && w.equals(v.getWorld())) return;
-        // Кровать в другом мире — респавним в мире смерти на спавне.
-        // Спавн уже безопасный (выставлен при старте), getHighestBlockYAt НЕ зовём —
-        // может синхронно сгенерировать чанк и подвесить сервер.
-        Location dest = w.getSpawnLocation().clone();
-        dest.setWorld(w);
-        e.setRespawnLocation(dest);
+        boolean bad = v == null || v.getWorld() == null
+                || v.getWorld().getEnvironment() != World.Environment.NORMAL;
+        if (bad) e.setRespawnLocation(safeSpawn(w));
+    }
+
+    /**
+     * Страховка: если PlayerRespawnEvent не пришёл (Paper/Leaf при смерти в
+     * Незере/Энде иногда шлёт только PostRespawn), всё равно уводим игрока
+     * в кровать/спавн.
+     */
+    @EventHandler
+    public void onPostRespawn(PlayerPostRespawnEvent e) {
+        if (!respawnInDeathWorld) return;
+        Player p = e.getPlayer();
+        String wname = deathWorld.remove(p.getUniqueId());
+        World w = wname == null ? null : Bukkit.getWorld(wname);
+        if (w == null || p.getWorld() == null) return;
+        Location dest = takeRespawn(p.getUniqueId(), w);
+        if (dest == null) {
+            // нет кровати и мы в Аду/Энде — уводим в безопасный спавн
+            if (p.getWorld().getEnvironment() == World.Environment.NORMAL) return;
+            dest = safeSpawn(w);
+        }
+        final Location target = dest;
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (p.isOnline()) p.teleport(target);
+        });
+    }
+
+    /** Спавн мира смерти, но если он в Аду/Энде — спавн основного (обычного) мира. */
+    private Location safeSpawn(World deathWorld) {
+        if (deathWorld.getEnvironment() == World.Environment.NORMAL) {
+            return deathWorld.getSpawnLocation().clone();
+        }
+        World main = Bukkit.getWorlds().get(0);
+        return (main != null ? main : deathWorld).getSpawnLocation().clone();
+    }
+
+    /**
+     * Забирает сохранённую респавн-точку. Кровать воскрешает в СВОЁМ измерении
+     * (а не в мире смерти — иначе координаты кровати из оверворлда попадали в
+     * Нижний мир). null = кровати нет, вызывающий падает на спавн мира.
+     */
+    private Location takeRespawn(UUID id, World deathWorld) {
+        String raw = players.getString("players." + id + ".respawn");
+        players.set("players." + id + ".respawn", null);
+        playersDirty = true;
+        return deserializeLoc(raw); // мир берём из самой строки (мир кровати)
     }
 
     /** Левитация/телепорт при падении в пустоту (проверка раз в 10 тиков). */

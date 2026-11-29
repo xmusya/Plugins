@@ -1,0 +1,16 @@
+name: xma
+version: 1.0.0
+main: ru.xmusya.additions.XMA
+api-version: '1.21'
+description: xmusya-additions — vanilla+ accelerations (furnaces, brewing, hoppers, fishing, sheep, babies, crops, piglin barter)
+author: xmusya
+website: https://github.com/xmusya
+commands:
+  xma:
+    description: xma admin and info commands
+    usage: /xma reload | status
+    aliases: [xmusyaadditions, xadd]
+permissions:
+  xma.admin:
+    description: Admin panel of xma
+    default: op
