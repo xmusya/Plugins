@@ -107,6 +107,7 @@ public final class XMA extends JavaPlugin implements Listener {
     private boolean minecartsEnabled;
     private double minecartBase;
     private double minecartAdd;
+    private double minecartMaxSpeed;
     /** UUID вагонетки → [lastX, lastZ, накопленные блоки]. */
     private final Map<UUID, double[]> minecartState = new HashMap<>();
 
@@ -119,6 +120,8 @@ public final class XMA extends JavaPlugin implements Listener {
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        int merged = ConfigMerge.merge(getDataFolder(), getResource("config.yml"));
+        if (merged > 0) getLogger().info("config.yml: долито новых ключей — " + merged + " (копия в config.yml.bak)");
         loadSettings();
         getServer().getPluginManager().registerEvents(this, this);
         applyGrowth();
@@ -189,6 +192,8 @@ public final class XMA extends JavaPlugin implements Listener {
         minecartsEnabled = c.getBoolean("minecarts.enabled", true);
         minecartBase = Math.max(0.0, c.getDouble("minecarts.base-multiplier", 1.0));
         minecartAdd = Math.max(0.0, c.getDouble("minecarts.add-multiplier", 0.0));
+        double rawMax = c.getDouble("minecarts.max-speed", 10.0);
+        minecartMaxSpeed = (rawMax == -1.0) ? -1.0 : Math.max(0.1, rawMax);
     }
 
     /** Простой взвешенный лут-предмет. */
@@ -377,43 +382,51 @@ public final class XMA extends JavaPlugin implements Listener {
         });
     }
 
-    /** Вагонетки: base — потолок скорости (0=стоп,1=ваниль), add — разгон за блок. */
+    /** Вагонетки: base — потолок обычной скорости (0=стоп,1=ваниль), add — разгон за блок. */
     private void tickMinecarts() {
-        final double vanillaMax = 0.4;
-        double max = Math.max(0.0, vanillaMax * minecartBase);
+        double baseCap = 0.4 * minecartBase;                 // потолок «обычной» скорости
+        double hardCap = minecartMaxSpeed < 0 ? Double.MAX_VALUE : minecartMaxSpeed;
+        boolean useAdd = minecartAdd > 0.0;
+        double engineCap = useAdd ? hardCap : baseCap;       // при разгоне потолок = max-speed
         Set<UUID> seen = new HashSet<>();
         for (World world : Bukkit.getWorlds()) {
             if (!worldOk(world)) continue;
             for (Minecart mc : world.getEntitiesByClass(Minecart.class)) {
                 UUID id = mc.getUniqueId();
                 seen.add(id);
-                if (mc.getMaxSpeed() != max) mc.setMaxSpeed(max);
+                Vector v = mc.getVelocity();
+                double vx = v.getX(), vz = v.getZ();
+                double sp = Math.sqrt(vx * vx + vz * vz);
+
+                if (minecartBase <= 0.0) {                   // base 0 = вагонетки стоят
+                    if (mc.getMaxSpeed() != 0.0) mc.setMaxSpeed(0.0);
+                    if (sp > 1.0e-4) mc.setVelocity(new Vector(0, v.getY(), 0));
+                    minecartState.remove(id);
+                    continue;
+                }
+                if (mc.getMaxSpeed() != engineCap) mc.setMaxSpeed(engineCap);
+                if (!useAdd) { minecartState.remove(id); continue; }
+
                 Location loc = mc.getLocation();
                 double x = loc.getX(), z = loc.getZ();
                 double[] st = minecartState.computeIfAbsent(id, k -> new double[]{x, z, 0.0});
                 double dx = x - st[0], dz = z - st[1];
                 double dist = Math.sqrt(dx * dx + dz * dz);
                 st[0] = x; st[1] = z;
-                if (dist > 0.0) st[2] += dist;
+                if (sp < 1.0e-4) { st[2] = 0.0; continue; } // стоячую не толкаем
+                st[2] += dist;
 
-                if (minecartAdd <= 0.0 || max <= 0.0) { st[2] = 0.0; continue; }
-
-                Vector v = mc.getVelocity();
-                double vx = v.getX(), vz = v.getZ();
-                double oldSpeed = Math.sqrt(vx * vx + vz * vz);
-                if (oldSpeed < 1.0e-4) { st[2] = 0.0; continue; }
-
-                double speed = oldSpeed;
+                double oldSp = sp;
                 boolean changed = false;
-                while (st[2] >= 1.0 && speed < max) {
+                while (st[2] >= 1.0 && sp < hardCap) {
                     st[2] -= 1.0;
-                    speed = Math.min(max, speed + minecartAdd);
+                    sp = Math.min(hardCap, sp + minecartAdd);
                     changed = true;
                 }
-                if (st[2] > 1.0) st[2] = 1.0; // не копим «залп» после лага
+                if (st[2] > 1.0) st[2] = 1.0;               // не копим «залп» после лага
                 if (changed) {
-                    double dirx = vx / oldSpeed, dirz = vz / oldSpeed;
-                    mc.setVelocity(new Vector(dirx * speed, v.getY(), dirz * speed));
+                    double dirx = vx / oldSp, dirz = vz / oldSp;
+                    mc.setVelocity(new Vector(dirx * sp, v.getY(), dirz * sp));
                 }
             }
         }
