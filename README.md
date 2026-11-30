@@ -9,8 +9,7 @@
 |---|---|---|---|
 | [xmusya-hard](xmusya-hard/) | 1.1.14 | Хардкор с прогрессией по игровым дням: фазы, барьер, запреты, Кровавая луна | [xmusya-hard-1.1.14.jar](xmusya-hard/BuiltPlugins/xmusya-hard-1.1.14.jar) |
 | [xmusya-worlds](xmusya-worlds/) | 1.0.12 | Мультимировой хаб: порталы-области, общий Энд, память позиций, cave/islands (вдохновлено Pepeland) | [xmusya-worlds-1.0.12.jar](xmusya-worlds/BuiltPlugins/xmusya-worlds-1.0.12.jar) |
-| [xma](xma/) | 1.0.2 | «vanilla+» ускорения: печки, зельеварка, хопперы, рыбалка, овцы, дети, рост, мгновенный бартер пиглинов, вагонетки | [xma-1.0.2.jar](xma/BuiltPlugins/xma-1.0.2.jar) |
-| [antihack](antihack/) | 1.0.0 | Запрет админских/ванильных команд обычным игрокам (кто с правом antihack.bypass — можно) | [antihack-1.0.0.jar](antihack/BuiltPlugins/antihack-1.0.0.jar) |
+| [xma](xma/) | 1.0.3 | «vanilla+» ускорения + античит команд: печки, зельеварка, хопперы, рыбалка, овцы, дети, рост, бартер, вагонетки, запрет команд | [xma-1.0.3.jar](xma/BuiltPlugins/xma-1.0.3.jar) |
 
 ## Установка любого плагина
 

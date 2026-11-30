@@ -1,5 +1,7 @@
 package ru.xmusya.additions;
 
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.GameRule;
@@ -32,6 +34,7 @@ import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.EntitySpawnEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.inventory.FurnaceStartSmeltEvent;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerShearEntityEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -110,6 +113,10 @@ public final class XMA extends JavaPlugin implements Listener {
     private double minecartMaxSpeed;
     /** UUID вагонетки → [lastX, lastZ, накопленные блоки]. */
     private final Map<UUID, double[]> minecartState = new HashMap<>();
+
+    private boolean antihackEnabled;
+    private String antihackMessage;
+    private final Set<String> blockedCommands = new HashSet<>();
 
     private BukkitTask hopperTask;
     private BukkitTask brewTask;
@@ -194,6 +201,18 @@ public final class XMA extends JavaPlugin implements Listener {
         minecartAdd = Math.max(0.0, c.getDouble("minecarts.add-multiplier", 0.0));
         double rawMax = c.getDouble("minecarts.max-speed", 10.0);
         minecartMaxSpeed = (rawMax == -1.0) ? -1.0 : Math.max(0.1, rawMax);
+
+        antihackEnabled = c.getBoolean("antihack.enabled", true);
+        antihackMessage = c.getString("antihack.message", "&cЭта команда недоступна.");
+        blockedCommands.clear();
+        for (String s : c.getStringList("antihack.commands")) {
+            if (s == null || s.isBlank()) continue;
+            String name = s.trim().toLowerCase(Locale.ROOT);
+            if (name.startsWith("/")) name = name.substring(1);
+            int colon = name.indexOf(':');
+            if (colon >= 0) name = name.substring(colon + 1);
+            blockedCommands.add(name);
+        }
     }
 
     /** Простой взвешенный лут-предмет. */
@@ -445,6 +464,26 @@ public final class XMA extends JavaPlugin implements Listener {
     }
 
     // ── события ─────────────────────────────────────────────────────────
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onPlayerCommand(PlayerCommandPreprocessEvent e) {
+        if (!antihackEnabled || blockedCommands.isEmpty()) return;
+        String m = e.getMessage();
+        if (m.isEmpty() || m.charAt(0) != '/') return;
+        String s = m.substring(1).trim();
+        if (s.isEmpty()) return;
+        int sp = s.indexOf(' ');
+        String name = (sp < 0 ? s : s.substring(0, sp)).toLowerCase(Locale.ROOT);
+        int colon = name.indexOf(':');
+        if (colon >= 0) name = name.substring(colon + 1);
+        if (!blockedCommands.contains(name)) return;
+        Player p = e.getPlayer();
+        if (p.hasPermission("xma.bypass")) return; // разрешённая группа
+        e.setCancelled(true);
+        if (antihackMessage != null && !antihackMessage.isEmpty()) {
+            p.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(antihackMessage));
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onFurnace(FurnaceStartSmeltEvent e) {
         if (!furnacesEnabled || furnacesMult <= 1.0) return;

@@ -123,3 +123,69 @@ minecarts:
   base-multiplier: 1.0
   add-multiplier: 0.0
   max-speed: 10.0
+
+# ── АНТИЧИТ: ЗАПРЕТ КОМАНД ──────────────────────────────────────────────
+# Запрещает обычным игрокам админские/ванильные команды. Кто с правом
+# xma.bypass (по умолчанию op) — без ограничений. Список — свой (встроенный
+# набор уже внутри); удали лишнее/добавь своё. Регистр и namespace: не важны.
+antihack:
+  enabled: true
+  message: "&cЭта команда недоступна."
+  commands:
+    - give
+    - enchant
+    - effect
+    - clear
+    - item
+    - loot
+    - gamemode
+    - defaultgamemode
+    - tp
+    - teleport
+    - kill
+    - spawnpoint
+    - setworldspawn
+    - difficulty
+    - gamerule
+    - setblock
+    - fill
+    - clone
+    - summon
+    - place
+    - data
+    - execute
+    - time
+    - weather
+    - seed
+    - worldborder
+    - locate
+    - forceload
+    - op
+    - deop
+    - ban
+    - ban-ip
+    - banlist
+    - pardon
+    - kick
+    - whitelist
+    - reload
+    - save-all
+    - save-on
+    - save-off
+    - stop
+    - publish
+    - debug
+    - function
+    - datapack
+    - recipe
+    - advancement
+    - attribute
+    - bossbar
+    - scoreboard
+    - team
+    - tag
+    - tellraw
+    - title
+    - playsound
+    - stopsound
+    - particle
