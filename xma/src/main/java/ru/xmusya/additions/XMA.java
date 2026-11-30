@@ -9,9 +9,13 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.BrewingStand;
 import org.bukkit.block.Hopper;
+import org.bukkit.block.data.Directional;
+import org.bukkit.block.data.Openable;
+import org.bukkit.block.data.type.Door;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.ConfigurationSection;
@@ -29,12 +33,15 @@ import org.bukkit.entity.Sheep;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.EntitySpawnEvent;
+import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.inventory.FurnaceStartSmeltEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerShearEntityEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -118,6 +125,14 @@ public final class XMA extends JavaPlugin implements Listener {
     private String antihackMessage;
     private final Set<String> blockedCommands = new HashSet<>();
 
+    private boolean deathMessagesEnabled;
+    private final DeathMessages deathMessages = new DeathMessages(this);
+
+    private boolean doubleDoorsEnabled;
+    private boolean autoSaveEnabled;
+    private long autoSaveInterval; // тики
+    private BukkitTask autoSaveTask;
+
     private BukkitTask hopperTask;
     private BukkitTask brewTask;
     private BukkitTask babyTask;
@@ -130,6 +145,7 @@ public final class XMA extends JavaPlugin implements Listener {
         int merged = ConfigMerge.merge(getDataFolder(), getResource("config.yml"));
         if (merged > 0) getLogger().info("config.yml: долито новых ключей — " + merged + " (копия в config.yml.bak)");
         loadSettings();
+        deathMessages.load();
         getServer().getPluginManager().registerEvents(this, this);
         applyGrowth();
         startTasks();
@@ -213,6 +229,12 @@ public final class XMA extends JavaPlugin implements Listener {
             if (colon >= 0) name = name.substring(colon + 1);
             blockedCommands.add(name);
         }
+
+        deathMessagesEnabled = c.getBoolean("death-messages.enabled", true);
+        doubleDoorsEnabled = c.getBoolean("double-doors.enabled", true);
+        autoSaveEnabled = c.getBoolean("auto-save.enabled", true);
+        long mins = Math.max(1L, c.getLong("auto-save.interval-minutes", 10L));
+        autoSaveInterval = mins * 60L * 20L;
     }
 
     /** Простой взвешенный лут-предмет. */
@@ -304,6 +326,14 @@ public final class XMA extends JavaPlugin implements Listener {
                 @Override public void run() { tickMinecarts(); }
             }.runTaskTimer(this, 1L, 1L);
         }
+        if (autoSaveEnabled) {
+            autoSaveTask = new BukkitRunnable() {
+                @Override public void run() {
+                    for (World w : Bukkit.getWorlds()) w.save();
+                    Bukkit.savePlayers();
+                }
+            }.runTaskTimer(this, autoSaveInterval, autoSaveInterval);
+        }
     }
 
     private void stopTasks() {
@@ -312,6 +342,7 @@ public final class XMA extends JavaPlugin implements Listener {
         if (babyTask != null) { babyTask.cancel(); babyTask = null; }
         if (botTask != null) { botTask.cancel(); botTask = null; }
         if (minecartTask != null) { minecartTask.cancel(); minecartTask = null; }
+        if (autoSaveTask != null) { autoSaveTask.cancel(); autoSaveTask = null; }
         minecartState.clear();
     }
 
@@ -564,6 +595,51 @@ public final class XMA extends JavaPlugin implements Listener {
         if (nearBot(e.getLocation())) e.setCancelled(true);
     }
 
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerDeath(PlayerDeathEvent e) {
+        if (!deathMessagesEnabled) return;
+        String msg = deathMessages.pick(e.getEntity(), e.getDamageSource());
+        if (msg != null) e.setDeathMessage(msg);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onDoor(PlayerInteractEvent e) {
+        if (!doubleDoorsEnabled) return;
+        if (e.getAction() != Action.RIGHT_CLICK_BLOCK) return;
+        Block b = e.getClickedBlock();
+        if (b == null) return;
+        if (!(b.getBlockData() instanceof Door door)) return;
+        if (!worldOk(b.getWorld())) return;
+        boolean newOpen = !door.isOpen();
+        for (BlockFace side : sideFaces(door.getFacing())) {
+            togglePartner(b, side, door.getFacing(), newOpen);
+        }
+    }
+
+    /** Две горизонтальные грани, перпендикулярные facing (лево/право от двери). */
+    private static BlockFace[] sideFaces(BlockFace facing) {
+        return switch (facing) {
+            case NORTH, SOUTH -> new BlockFace[]{BlockFace.EAST, BlockFace.WEST};
+            case EAST, WEST -> new BlockFace[]{BlockFace.NORTH, BlockFace.SOUTH};
+            default -> new BlockFace[0];
+        };
+    }
+
+    private void togglePartner(Block b, BlockFace side, BlockFace facing, boolean open) {
+        Block nb = b.getRelative(side);
+        if (nb.getBlockData() instanceof Door nd && nd.getFacing() == facing) {
+            final Block fb = nb;
+            Bukkit.getScheduler().runTask(this, () -> setDoorOpen(fb, open));
+        }
+    }
+
+    private void setDoorOpen(Block b, boolean open) {
+        if (b.getBlockData() instanceof Openable o) {
+            o.setOpen(open);
+            b.setBlockData(o, false);
+        }
+    }
+
     private Player nearestPlayer(Location loc, double radius) {
         Player best = null;
         double bestSq = radius * radius;
@@ -602,6 +678,7 @@ public final class XMA extends JavaPlugin implements Listener {
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (args.length >= 1 && args[0].equalsIgnoreCase("reload")) {
             loadSettings();
+            deathMessages.load();
             applyGrowth();
             startTasks();
             sender.sendMessage("[xma] Конфиг перезагружен.");
@@ -613,7 +690,10 @@ public final class XMA extends JavaPlugin implements Listener {
                     + " | хопперы cd=" + hopperCooldown + " | рыбалка x" + fishingMult
                     + " | овцы " + sheepRegrowTicks + "т | дети +" + babyAgeStep
                     + " | randomTick=" + (cropsEnabled ? randomTickSpeed : "—")
-                    + " | бартер=" + (barterEnabled ? "мгновенный" : "выкл"));
+                    + " | бартер=" + (barterEnabled ? "мгновенный" : "выкл")
+                    + " | смерть=" + (deathMessagesEnabled ? "вкл" : "выкл")
+                    + " | двойн.двери=" + (doubleDoorsEnabled ? "вкл" : "выкл")
+                    + " | автосейв=" + (autoSaveEnabled ? (autoSaveInterval / 1200) + "м" : "выкл"));
             return true;
         }
         sender.sendMessage("[xma] /xma reload | status");

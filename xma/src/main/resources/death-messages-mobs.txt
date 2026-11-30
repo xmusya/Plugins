@@ -1,0 +1,50 @@
+english list — mob-specific (201–230)
+creeper & charged creeper
+201. %player% hugged a creeper and got fireworks straight to the face.
+202. %player% forgot a charged creeper hits like lightning with legs.
+203. %player% thought a creeper was just a green cactus.
+
+zombie & baby zombie
+204. %player% couldn't outrun a baby zombie on turbo speed.
+205. %player% became part of the horde after one careless scratch.
+206. %player% thought zombies were slow until meeting a sprinter.
+
+skeleton & stray
+207. %player% walked into a skeleton's crosshairs with no shield and no luck.
+208. %player% caught a stray's slowness arrow and froze in place.
+209. %player% charged a skeleton head-on across open ground.
+
+enderman & shulker
+210. %player% locked eyes with an enderman and got sent straight to the afterlife.
+211. %player% floated into orbit from a shulker bullet and never came back.
+212. %player% forgot endermen hate staring contests.
+
+warden & ancient city
+213. %player% made one loud step too many and woke the blind horror of the deep.
+214. %player% didn't survive a warden's sonic boom in the dark.
+215. %player% thought they could outrun the warden, and couldn't.
+
+blaze, ghast & hoglin
+216. %player% caught three blaze fireballs back-to-back.
+217. %player% got blasted off a ledge by a crying ghast.
+218. %player% tried arm-wrestling an angry hoglin.
+
+piglin, piglin brute & zombified piglin
+219. %player% opened a chest in front of piglins wearing zero gold.
+220. %player% didn't notice a piglin brute with an axe sneaking up behind.
+221. %player% accidentally hit a zombified piglin and aggroed the whole nether.
+
+guardian, elder guardian & drowned
+222. %player% got fried by a guardian's beam after losing mining fatigue roulette.
+223. %player% became an elder guardian's snack at the ocean floor.
+224. %player% took a drowned's trident straight to the back.
+
+illagers, witch & ravager
+225. %player% got poisoned by a witch's potion mid-fight.
+226. %player% walked into a vindicator's axe without a shield.
+227. %player% got trampled by a ravager during a raid.
+
+spider, cave spider, silverfish & vex
+228. %player% got tangled in cobwebs and poisoned by a cave spider.
+229. %player% lost a fight to a tiny silverfish.
+230. %player% got swarmed and poked to death by vexes.

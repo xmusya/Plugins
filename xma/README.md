@@ -20,6 +20,20 @@
 | Железный голем | убирает мак из дропа (шанс настраивается) | `iron-golem` |
 | Вагонетки | множитель скорости + разгон за каждый блок | `minecarts` |
 | Античит команд | запрет админских команд тем, у кого нет `xma.bypass` | `antihack` |
+| Кастомные сообщения о смерти | списки из `death-messages*.txt` (230 шт, `%player%`) | `death-messages` |
+| Двойные двери | соседняя дверь та же ориентация открывается/закрывается парой | `double-doors` |
+| Автосейв | периодическое `World#save()` + `Bukkit.savePlayers()` | `auto-save` |
+
+## Сообщения о смерти
+
+При первом запуске в `plugins/xma/` копируются два текстовых файла
+(можно редактировать и `/xma reload`):
+
+- `death-messages.txt` — общие (падение, лава, взрыв, природа, пустота, PvP…);
+- `death-messages-mobs.txt` — по мобам (creeper, zombie, skeleton, warden…).
+
+Сообщение выбирается по причине смерти/убийце из `PlayerDeathEvent#getDamageSource`.
+Плейсхолдеры: `%player%`, `%mob%`, `%killer%`.
 
 ## Обновление конфига
 
@@ -35,7 +49,7 @@
 
 ## Установка
 
-1. `BuiltPlugins/xma-1.0.0.jar` → `<сервер>/plugins/`.
+1. `BuiltPlugins/xma-1.0.4.jar` → `<сервер>/plugins/`.
 2. Полный перезапуск сервера (не `/reload`).
 3. Правки — в `plugins/xma/config.yml`, затем `/xma reload`.
 
