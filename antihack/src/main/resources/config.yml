@@ -1,0 +1,81 @@
+# ╔══════════════════════════════════════════════════════════════════════╗
+# ║  antihack — запрет админских/ванильных команд обычным игрокам.         ║
+# ║  Paper/Leaf 26.3. После правок — /antihack reload.                    ║
+# ╚══════════════════════════════════════════════════════════════════════╝
+
+enabled: true
+
+# Сообщение игроку при попытке использовать запрещённую команду.
+# & — цветовые коды. Пусто = без сообщения (команда просто не сработает).
+message: "&cЭта команда недоступна."
+
+# Кому РАЗРЕШЕНО (обходит запрет): группа с правом antihack.bypass
+# (по умолчанию — op). Выдай право своей группе, напр.:
+#   /lp group admin permission set antihack.bypass true
+# Остальным заблокированные команды запрещены.
+
+# Список запрещённых команд (без «/»). Это ВСТРОЕННЫЙ список — редактируй
+# под себя: удали ненужное или добавь своё. Регистр не важен.
+commands:
+  # — выдача/чары/эффекты —
+  - give
+  - enchant
+  - effect
+  - clear
+  - item
+  - loot
+  # — режим/телепорт/жизнь —
+  - gamemode
+  - defaultgamemode
+  - tp
+  - teleport
+  - kill
+  - spawnpoint
+  - setworldspawn
+  - difficulty
+  - gamerule
+  # — блоки/сущности/мир —
+  - setblock
+  - fill
+  - clone
+  - summon
+  - place
+  - data
+  - execute
+  - time
+  - weather
+  - seed
+  - worldborder
+  - locate
+  - forceload
+  # — права/модерация —
+  - op
+  - deop
+  - ban
+  - ban-ip
+  - banlist
+  - pardon
+  - kick
+  - whitelist
+  # — сервер/прочее —
+  - reload
+  - save-all
+  - save-on
+  - save-off
+  - stop
+  - publish
+  - debug
+  - function
+  - datapack
+  - recipe
+  - advancement
+  - attribute
+  - bossbar
+  - scoreboard
+  - team
+  - tag
+  - tellraw
+  - title
+  - playsound
+  - stopsound
+  - particle
