@@ -45,11 +45,18 @@
 
 - `/xma reload` — перечитать config.yml на живом сервере.
 - `/xma status` — текущие значения.
-- Алиасы: `/xmusyaadditions`, `/xadd`. Право: `xma.admin` (по умолчанию op).
+- `/hat` — надеть предмет из основной руки на голову (старый шлем — в руку).
+  Право `xma.hat` (по умолчанию true).
+- Алиасы `/xma`: `/xmusyaadditions`, `/xadd`. Право: `xma.admin` (по умолчанию op).
+
+> Античит команд блокирует **всех, у кого нет** права `xma.bypass`
+> (по умолчанию `false` — блокирует и op). Явно выдать: `/lp group admin
+> permission set xma.bypass true`. Из консоли команды работают всегда
+> (antihack ловит только чат игроков).
 
 ## Установка
 
-1. `BuiltPlugins/xma-1.0.4.jar` → `<сервер>/plugins/`.
+1. `BuiltPlugins/xma-1.0.5.jar` → `<сервер>/plugins/`.
 2. Полный перезапуск сервера (не `/reload`).
 3. Правки — в `plugins/xma/config.yml`, затем `/xma reload`.
 

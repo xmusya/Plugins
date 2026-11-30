@@ -676,6 +676,9 @@ public final class XMA extends JavaPlugin implements Listener {
     // ── команды ─────────────────────────────────────────────────────────
     @Override
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+        if (cmd.getName().equalsIgnoreCase("hat")) {
+            return handleHat(sender);
+        }
         if (args.length >= 1 && args[0].equalsIgnoreCase("reload")) {
             loadSettings();
             deathMessages.load();
@@ -697,6 +700,28 @@ public final class XMA extends JavaPlugin implements Listener {
             return true;
         }
         sender.sendMessage("[xma] /xma reload | status");
+        return true;
+    }
+
+    /** /hat — надеть предмет из основной руки на голову (шлем), старый шлем — в руку. */
+    private boolean handleHat(CommandSender sender) {
+        if (!(sender instanceof Player p)) {
+            sender.sendMessage("[xma] Только для игроков.");
+            return true;
+        }
+        if (!p.hasPermission("xma.hat")) {
+            p.sendMessage("§cНет прав на /hat.");
+            return true;
+        }
+        ItemStack held = p.getInventory().getItemInMainHand();
+        if (held.getType().isAir()) {
+            p.sendMessage("§cВозьми предмет в основную руку.");
+            return true;
+        }
+        ItemStack oldHelmet = p.getInventory().getHelmet();
+        p.getInventory().setHelmet(held.clone());
+        p.getInventory().setItemInMainHand(oldHelmet == null ? new ItemStack(Material.AIR) : oldHelmet);
+        p.sendMessage("§aПредмет надет на голову.");
         return true;
     }
 }
