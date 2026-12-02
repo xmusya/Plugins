@@ -1,0 +1,15 @@
+name: thevoid
+version: 1.0.0
+main: ru.xmusya.thevoid.TheVoid
+api-version: '1.21'
+description: thevoid — the_void dimension reached via Nether portals beyond the border (dark, adventure, glass lattice floor, vanishing portal)
+author: xmusya
+website: https://github.com/xmusya
+commands:
+  thevoid:
+    description: thevoid admin commands
+    usage: /thevoid reload | tp [player] | pos
+permissions:
+  thevoid.admin:
+    description: Admin panel of thevoid
+    default: op

@@ -10,6 +10,7 @@
 | [xmusya-hard](xmusya-hard/) | 1.1.14 | Хардкор с прогрессией по игровым дням: фазы, барьер, запреты, Кровавая луна | [xmusya-hard-1.1.14.jar](xmusya-hard/BuiltPlugins/xmusya-hard-1.1.14.jar) |
 | [xmusya-worlds](xmusya-worlds/) | 1.0.12 | Мультимировой хаб: порталы-области, общий Энд, память позиций, cave/islands (вдохновлено Pepeland) | [xmusya-worlds-1.0.12.jar](xmusya-worlds/BuiltPlugins/xmusya-worlds-1.0.12.jar) |
 | [xma](xma/) | 1.0.5 | «vanilla+» ускорения + античит команд: печки, зельеварка, хопперы, рыбалка, овцы, дети, рост, бартер, вагонетки, запрет команд (блокирует и op), смерти, двойные двери, автосейв, /hat | [xma-1.0.5.jar](xma/BuiltPlugins/xma-1.0.5.jar) |
+| [thevoid](thevoid/) | 1.0.0 | Измерение the_void за порталами в Аду за границей: тёмная стеклянная решётка, adventure, исчезающий из поля зрения портал, случайные координаты, опасность с 50 блоков | [thevoid-1.0.0.jar](thevoid/BuiltPlugins/thevoid-1.0.0.jar) |
 
 ## Установка любого плагина
 
