@@ -1,5 +1,5 @@
 name: xma
-version: 1.0.5
+version: 1.0.6
 main: ru.xmusya.additions.XMA
 api-version: '1.21'
 description: xmusya-additions — vanilla+ accelerations (furnaces, brewing, hoppers, fishing, sheep, babies, crops, piglin barter)

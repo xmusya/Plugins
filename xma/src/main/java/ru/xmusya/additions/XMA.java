@@ -30,11 +30,13 @@ import org.bukkit.entity.Minecart;
 import org.bukkit.entity.Piglin;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Sheep;
+import org.bukkit.entity.TNTPrimed;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityDeathEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.EntitySpawnEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
@@ -127,6 +129,8 @@ public final class XMA extends JavaPlugin implements Listener {
 
     private boolean deathMessagesEnabled;
     private final DeathMessages deathMessages = new DeathMessages(this);
+
+    private boolean bedrockTntEnabled;
 
     private boolean doubleDoorsEnabled;
     private boolean autoSaveEnabled;
@@ -235,6 +239,7 @@ public final class XMA extends JavaPlugin implements Listener {
         autoSaveEnabled = c.getBoolean("auto-save.enabled", true);
         long mins = Math.max(1L, c.getLong("auto-save.interval-minutes", 10L));
         autoSaveInterval = mins * 60L * 20L;
+        bedrockTntEnabled = c.getBoolean("bedrock-tnt.enabled", true);
     }
 
     /** Простой взвешенный лут-предмет. */
@@ -595,6 +600,21 @@ public final class XMA extends JavaPlugin implements Listener {
         if (nearBot(e.getLocation())) e.setCancelled(true);
     }
 
+    /** Лёгкое ломание бедрока: взрыв динамита ломает бедрок ровно под ним (+1 Y). */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onTntExplode(EntityExplodeEvent e) {
+        if (!bedrockTntEnabled) return;
+        if (!(e.getEntity() instanceof TNTPrimed)) return;
+        Location loc = e.getLocation();
+        World w = loc.getWorld();
+        if (w == null || !worldOk(w)) return;
+        // позиция взрыва — низ TNT; бедрок должен быть строго на 1 блок ниже (y-1)
+        Block under = w.getBlockAt(loc.getBlockX(), (int) Math.floor(loc.getY()) - 1, loc.getBlockZ());
+        if (under.getType() == Material.BEDROCK && !e.blockList().contains(under)) {
+            e.blockList().add(under); // ваниль бедрок не ломает — добавляем в список разрушения
+        }
+    }
+
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerDeath(PlayerDeathEvent e) {
         if (!deathMessagesEnabled) return;
@@ -696,7 +716,8 @@ public final class XMA extends JavaPlugin implements Listener {
                     + " | бартер=" + (barterEnabled ? "мгновенный" : "выкл")
                     + " | смерть=" + (deathMessagesEnabled ? "вкл" : "выкл")
                     + " | двойн.двери=" + (doubleDoorsEnabled ? "вкл" : "выкл")
-                    + " | автосейв=" + (autoSaveEnabled ? (autoSaveInterval / 1200) + "м" : "выкл"));
+                    + " | автосейв=" + (autoSaveEnabled ? (autoSaveInterval / 1200) + "м" : "выкл")
+                    + " | бедрок-TNT=" + (bedrockTntEnabled ? "вкл" : "выкл"));
             return true;
         }
         sender.sendMessage("[xma] /xma reload | status");
