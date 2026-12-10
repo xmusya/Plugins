@@ -21,10 +21,12 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Ageable;
+import org.bukkit.entity.Creeper;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.FishHook;
 import org.bukkit.entity.Item;
+import org.bukkit.entity.LargeFireball;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Minecart;
 import org.bukkit.entity.Piglin;
@@ -38,6 +40,7 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntitySpawnEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
@@ -132,6 +135,15 @@ public final class XMA extends JavaPlugin implements Listener {
 
     private boolean bedrockTntEnabled;
 
+    private record GriefCfg(boolean enabled, String mode, int delaySeconds, int blocksPerSecond) {}
+
+    private GriefCfg creeperGrief;
+    private GriefCfg ghastGrief;
+    private boolean endermanEnabled;
+    private final Set<String> endermanSpawnWorlds = new HashSet<>();
+    private boolean endermanGriefAllowed;
+    private GriefRepair griefRepair;
+
     private boolean doubleDoorsEnabled;
     private boolean autoSaveEnabled;
     private long autoSaveInterval; // тики
@@ -150,6 +162,7 @@ public final class XMA extends JavaPlugin implements Listener {
         if (merged > 0) getLogger().info("config.yml: долито новых ключей — " + merged + " (копия в config.yml.bak)");
         loadSettings();
         deathMessages.load();
+        griefRepair = new GriefRepair(this);
         getServer().getPluginManager().registerEvents(this, this);
         applyGrowth();
         startTasks();
@@ -164,6 +177,7 @@ public final class XMA extends JavaPlugin implements Listener {
     @Override
     public void onDisable() {
         stopTasks();
+        if (griefRepair != null) griefRepair.stop();
     }
 
     // ── загрузка конфига ────────────────────────────────────────────────
@@ -240,6 +254,29 @@ public final class XMA extends JavaPlugin implements Listener {
         long mins = Math.max(1L, c.getLong("auto-save.interval-minutes", 10L));
         autoSaveInterval = mins * 60L * 20L;
         bedrockTntEnabled = c.getBoolean("bedrock-tnt.enabled", true);
+
+        creeperGrief = readGriefCfg(c, "anti-creeper-grief");
+        ghastGrief = readGriefCfg(c, "anti-ghast-grief");
+
+        endermanEnabled = c.getBoolean("anti-enderman.enabled", true);
+        endermanSpawnWorlds.clear();
+        for (String s : c.getStringList("anti-enderman.spawn-worlds")) {
+            if (s != null && !s.isBlank()) endermanSpawnWorlds.add(s.trim().toLowerCase(Locale.ROOT));
+        }
+        endermanGriefAllowed = c.getBoolean("anti-enderman.grief", false);
+    }
+
+    private GriefCfg readGriefCfg(FileConfiguration c, String path) {
+        String mode = c.getString(path + ".mode", "rebuild");
+        if (!"rebuild".equalsIgnoreCase(mode) && !"nothing".equalsIgnoreCase(mode)) {
+            getLogger().warning(path + ".mode: неизвестное значение '" + mode + "' — используется rebuild");
+            mode = "rebuild";
+        }
+        return new GriefCfg(
+                c.getBoolean(path + ".enabled", true),
+                mode.toLowerCase(Locale.ROOT),
+                Math.max(0, c.getInt(path + ".delay-seconds", 3)),
+                Math.max(1, c.getInt(path + ".blocks-per-second", 20)));
     }
 
     /** Простой взвешенный лут-предмет. */
@@ -615,6 +652,49 @@ public final class XMA extends JavaPlugin implements Listener {
         }
     }
 
+    /**
+     * Антигриф криперов/гастов: rebuild — сломанное восстанавливается
+     * (см. GriefRepair), nothing — взрыв вообще ничего не ломает.
+     */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onGriefExplode(EntityExplodeEvent e) {
+        GriefCfg cfg;
+        Entity src = e.getEntity();
+        if (src instanceof Creeper) cfg = creeperGrief;
+        else if (src instanceof LargeFireball) cfg = ghastGrief;
+        else return;
+        if (cfg == null || !cfg.enabled()) return;
+        World w = e.getLocation().getWorld();
+        if (w == null || !worldOk(w)) return;
+        if (e.blockList().isEmpty()) return;
+        if ("nothing".equals(cfg.mode())) {
+            e.blockList().clear(); // взрыв не ломает ничего
+        } else {
+            // блоки ещё стоят — снимаем состояние и чиним через delaySeconds
+            griefRepair.schedule(e.blockList(), cfg.delaySeconds(), cfg.blocksPerSecond());
+        }
+    }
+
+    /** Эндермены спавнятся только в мирах из anti-enderman.spawn-worlds (пусто = все). */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onEndermanSpawn(EntitySpawnEvent e) {
+        if (!endermanEnabled || endermanSpawnWorlds.isEmpty()) return;
+        if (e.getEntityType() != EntityType.ENDERMAN) return;
+        World w = e.getLocation().getWorld();
+        if (w == null) return;
+        if (!endermanSpawnWorlds.contains(w.getName().toLowerCase(Locale.ROOT))) {
+            e.setCancelled(true);
+        }
+    }
+
+    /** anti-enderman.grief: false — эндермены не берут и не ставят блоки. */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onEndermanChangeBlock(EntityChangeBlockEvent e) {
+        if (!endermanEnabled || endermanGriefAllowed) return;
+        if (e.getEntityType() != EntityType.ENDERMAN) return;
+        e.setCancelled(true);
+    }
+
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerDeath(PlayerDeathEvent e) {
         if (!deathMessagesEnabled) return;
@@ -717,7 +797,12 @@ public final class XMA extends JavaPlugin implements Listener {
                     + " | смерть=" + (deathMessagesEnabled ? "вкл" : "выкл")
                     + " | двойн.двери=" + (doubleDoorsEnabled ? "вкл" : "выкл")
                     + " | автосейв=" + (autoSaveEnabled ? (autoSaveInterval / 1200) + "м" : "выкл")
-                    + " | бедрок-TNT=" + (bedrockTntEnabled ? "вкл" : "выкл"));
+                    + " | бедрок-TNT=" + (bedrockTntEnabled ? "вкл" : "выкл")
+                    + " | крипер-гриф=" + (creeperGrief != null && creeperGrief.enabled() ? creeperGrief.mode() : "выкл")
+                    + " | гаст-гриф=" + (ghastGrief != null && ghastGrief.enabled() ? ghastGrief.mode() : "выкл")
+                    + " | эндермен: спавн=" + (!endermanEnabled ? "выкл"
+                        : (endermanSpawnWorlds.isEmpty() ? "везде" : endermanSpawnWorlds.size() + " мир(а)")
+                        + ", grief=" + (endermanGriefAllowed ? "on" : "off")));
             return true;
         }
         sender.sendMessage("[xma] /xma reload | status");
