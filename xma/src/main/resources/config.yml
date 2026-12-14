@@ -218,6 +218,25 @@ auto-save:
 bedrock-tnt:
   enabled: true
 
+# ── КОСТНАЯ МУКА+ ───────────────────────────────────────────────────────
+# Тростник/кактус: ПКМ костной мукой достраивает столбик вверх на случайное
+# число блоков (min..max). Стебли арбуза/тыквы: после min..max использований
+# рядом со стеблем вырастает плод.
+bone-meal:
+  enabled: true
+  sugar-cane:
+    enabled: true
+    min-blocks: 2
+    max-blocks: 4
+  cactus:
+    enabled: true
+    min-blocks: 1
+    max-blocks: 2
+  stems:
+    enabled: true
+    min-uses: 2
+    max-uses: 3
+
 # ── АНТИГРИФ КРИПЕРА ───────────────────────────────────────────────────
 # Взрыв крипера не оставляет дыр. mode:
 #   rebuild — сломанные блоки восстанавливаются через delay-seconds,

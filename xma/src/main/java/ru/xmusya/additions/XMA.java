@@ -7,12 +7,14 @@ import org.bukkit.Chunk;
 import org.bukkit.GameRule;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.BrewingStand;
 import org.bukkit.block.Hopper;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Directional;
 import org.bukkit.block.data.Openable;
 import org.bukkit.block.data.type.Door;
@@ -37,6 +39,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
@@ -48,6 +51,7 @@ import org.bukkit.event.inventory.FurnaceStartSmeltEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerShearEntityEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
@@ -134,6 +138,28 @@ public final class XMA extends JavaPlugin implements Listener {
     private final DeathMessages deathMessages = new DeathMessages(this);
 
     private boolean bedrockTntEnabled;
+
+    private boolean boneMealEnabled;
+    private boolean boneMealCaneEnabled;
+    private int caneMin;
+    private int caneMax;
+    private boolean boneMealCactusEnabled;
+    private int cactusMin;
+    private int cactusMax;
+    private boolean boneMealStemsEnabled;
+    private int stemMinUses;
+    private int stemMaxUses;
+    /** Стебель (ключ: worldUID|x|y|z) → сколько раз удобрили и сколько надо до плода. */
+    private final Map<String, StemProgress> stemProgress = new HashMap<>();
+
+    private static final class StemProgress {
+        int count;
+        final int need;
+
+        StemProgress(int need) {
+            this.need = need;
+        }
+    }
 
     private record GriefCfg(boolean enabled, String mode, int delaySeconds, int blocksPerSecond) {}
 
@@ -254,6 +280,17 @@ public final class XMA extends JavaPlugin implements Listener {
         long mins = Math.max(1L, c.getLong("auto-save.interval-minutes", 10L));
         autoSaveInterval = mins * 60L * 20L;
         bedrockTntEnabled = c.getBoolean("bedrock-tnt.enabled", true);
+
+        boneMealEnabled = c.getBoolean("bone-meal.enabled", true);
+        boneMealCaneEnabled = boneMealEnabled && c.getBoolean("bone-meal.sugar-cane.enabled", true);
+        caneMin = Math.max(1, c.getInt("bone-meal.sugar-cane.min-blocks", 2));
+        caneMax = Math.max(caneMin, c.getInt("bone-meal.sugar-cane.max-blocks", 4));
+        boneMealCactusEnabled = boneMealEnabled && c.getBoolean("bone-meal.cactus.enabled", true);
+        cactusMin = Math.max(1, c.getInt("bone-meal.cactus.min-blocks", 1));
+        cactusMax = Math.max(cactusMin, c.getInt("bone-meal.cactus.max-blocks", 2));
+        boneMealStemsEnabled = boneMealEnabled && c.getBoolean("bone-meal.stems.enabled", true);
+        stemMinUses = Math.max(1, c.getInt("bone-meal.stems.min-uses", 2));
+        stemMaxUses = Math.max(stemMinUses, c.getInt("bone-meal.stems.max-uses", 3));
 
         creeperGrief = readGriefCfg(c, "anti-creeper-grief");
         ghastGrief = readGriefCfg(c, "anti-ghast-grief");
@@ -655,6 +692,9 @@ public final class XMA extends JavaPlugin implements Listener {
     /**
      * Антигриф криперов/гастов: rebuild — сломанное восстанавливается
      * (см. GriefRepair), nothing — взрыв вообще ничего не ломает.
+     * В обоих режимах блоки НЕ ломаются ванилью: нет ни дропа (дюп
+     * «взрыв + восстановление»), ни двойного лута. Разрушение делаем
+     * сами, без физики — вода/песок не затапливают яму сразу.
      */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onGriefExplode(EntityExplodeEvent e) {
@@ -672,6 +712,10 @@ public final class XMA extends JavaPlugin implements Listener {
         } else {
             // блоки ещё стоят — снимаем состояние и чиним через delaySeconds
             griefRepair.schedule(e.blockList(), cfg.delaySeconds(), cfg.blocksPerSecond());
+            for (Block b : e.blockList()) {
+                b.setBlockData(Material.AIR.createBlockData(), false); // ломаем сами, без дропа и физики
+            }
+            e.blockList().clear(); // ваниль ничего не ломает → нет предметов-дюпов
         }
     }
 
@@ -693,6 +737,195 @@ public final class XMA extends JavaPlugin implements Listener {
         if (!endermanEnabled || endermanGriefAllowed) return;
         if (e.getEntityType() != EntityType.ENDERMAN) return;
         e.setCancelled(true);
+    }
+
+    // ── костная мука+: тростник, кактусы и стебли арбуза/тыквы ──────────
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onBoneMeal(PlayerInteractEvent e) {
+        if (!boneMealEnabled || e.getAction() != Action.RIGHT_CLICK_BLOCK) return;
+        EquipmentSlot slot = e.getHand();
+        if (slot != null && slot != EquipmentSlot.HAND) return; // только основная рука — без дублей
+        Block b = e.getClickedBlock();
+        if (b == null || !worldOk(b.getWorld())) return;
+        Player p = e.getPlayer();
+        ItemStack held = p.getInventory().getItemInMainHand();
+        if (held == null || held.getType() != Material.BONE_MEAL) return;
+
+        Material type = b.getType();
+        if (type == Material.SUGAR_CANE && boneMealCaneEnabled) {
+            if (growColumn(b, Material.SUGAR_CANE, caneMin, caneMax)) {
+                consumeBoneMeal(p);
+                e.setCancelled(true);
+            }
+        } else if (type == Material.CACTUS && boneMealCactusEnabled) {
+            if (growColumn(b, Material.CACTUS, cactusMin, cactusMax)) {
+                consumeBoneMeal(p);
+                e.setCancelled(true);
+            }
+        } else if (boneMealStemsEnabled
+                && (isStemType(type) || type == Material.MELON || type == Material.PUMPKIN)) {
+            if (fertilizeStem(p, b)) e.setCancelled(true); // тратит костную муку сам, когда нужно
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onStemBreak(BlockBreakEvent e) {
+        if (!boneMealEnabled || !boneMealStemsEnabled) return;
+        Block stem = resolveStem(e.getBlock());
+        if (stem != null) stemProgress.remove(stemKey(stem));
+    }
+
+    /** Достроить столбик вверх от вершины: случайное число блоков min..max (сколько влезет). */
+    private boolean growColumn(Block clicked, Material type, int min, int max) {
+        Block top = clicked;
+        while (top.getRelative(BlockFace.UP).getType() == type) top = top.getRelative(BlockFace.UP);
+        World w = clicked.getWorld();
+        int desired = min + rng.nextInt(max - min + 1);
+        int placed = 0;
+        Block cur = top;
+        while (placed < desired) {
+            Block above = cur.getRelative(BlockFace.UP);
+            if (above.getY() >= w.getMaxHeight() || above.getType() != Material.AIR) break;
+            above.setType(type, false);
+            placed++;
+            cur = above;
+        }
+        if (placed > 0) sparkle(cur);
+        return placed > 0;
+    }
+
+    /**
+     * Стебель арбуза/тыквы: каждое удобрение +1 к счётчику; когда накопится
+     * min..max использований (случайно на стебель) — рядом вырастает плод.
+     */
+    private boolean fertilizeStem(Player p, Block clicked) {
+        Block stem = resolveStem(clicked);
+        if (stem == null) return false;
+        Material fruit = fruitForStem(stem.getType());
+        if (fruit == null) return false;
+        String key = stemKey(stem);
+        StemProgress prog = stemProgress.get(key);
+        if (prog == null) {
+            int need = stemMinUses + rng.nextInt(stemMaxUses - stemMinUses + 1);
+            prog = new StemProgress(need);
+            stemProgress.put(key, prog);
+        }
+        Block spot = findFruitSpot(stem);
+        if (prog.count >= prog.need) {
+            if (spot == null) return false; // порог уже набран, но места нет — муку не тратим
+            placeFruit(stem, spot, fruit);
+            stemProgress.remove(key);
+            consumeBoneMeal(p);
+            return true;
+        }
+        prog.count++;
+        consumeBoneMeal(p);
+        advanceStemAge(stem);
+        sparkle(stem);
+        if (prog.count >= prog.need && spot != null) {
+            placeFruit(stem, spot, fruit);
+            stemProgress.remove(key);
+        }
+        return true;
+    }
+
+    private void placeFruit(Block stem, Block spot, Material fruit) {
+        spot.setType(fruit, false);
+        attachStem(stem, faceBetween(stem, spot), fruit);
+        sparkle(spot);
+    }
+
+    private void attachStem(Block stem, BlockFace face, Material fruit) {
+        Material attached = fruit == Material.MELON ? Material.ATTACHED_MELON_STEM : Material.ATTACHED_PUMPKIN_STEM;
+        BlockData data = attached.createBlockData();
+        if (data instanceof Directional d) {
+            d.setFacing(face);
+            stem.setBlockData(d, false);
+        }
+    }
+
+    private void advanceStemAge(Block stem) {
+        var data = stem.getBlockData();
+        if (data instanceof org.bukkit.block.data.Ageable age && age.getAge() < age.getMaximumAge()) {
+            age.setAge(Math.min(age.getMaximumAge(), age.getAge() + 3));
+            stem.setBlockData(age, false);
+        }
+    }
+
+    private Block findFruitSpot(Block stem) {
+        BlockFace[] faces = horizFaces();
+        int start = rng.nextInt(faces.length);
+        for (int i = 0; i < faces.length; i++) {
+            Block target = stem.getRelative(faces[(start + i) % faces.length]);
+            if (target.getType() != Material.AIR) continue;
+            if (!isStemSupport(target.getRelative(BlockFace.DOWN))) continue;
+            return target;
+        }
+        return null;
+    }
+
+    private static boolean isStemSupport(Block below) {
+        return switch (below.getType()) {
+            case FARMLAND, DIRT, GRASS_BLOCK, COARSE_DIRT, ROOTED_DIRT, MUD, PODZOL, MYCELIUM, MOSS_BLOCK -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean isStemType(Material t) {
+        return switch (t) {
+            case MELON_STEM, PUMPKIN_STEM, ATTACHED_MELON_STEM, ATTACHED_PUMPKIN_STEM -> true;
+            default -> false;
+        };
+    }
+
+    private static Material fruitForStem(Material stemType) {
+        return switch (stemType) {
+            case MELON_STEM, ATTACHED_MELON_STEM -> Material.MELON;
+            case PUMPKIN_STEM, ATTACHED_PUMPKIN_STEM -> Material.PUMPKIN;
+            default -> null;
+        };
+    }
+
+    /** Клик по плоду тоже работает: ищем прикреплённый стебель рядом. */
+    private Block resolveStem(Block clicked) {
+        Material t = clicked.getType();
+        if (isStemType(t)) return clicked;
+        Material attached = t == Material.MELON ? Material.ATTACHED_MELON_STEM
+                : t == Material.PUMPKIN ? Material.ATTACHED_PUMPKIN_STEM : null;
+        if (attached == null) return null;
+        for (BlockFace f : horizFaces()) {
+            Block n = clicked.getRelative(f);
+            if (n.getType() == attached) return n;
+        }
+        return null;
+    }
+
+    private static BlockFace[] horizFaces() {
+        return new BlockFace[]{BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST};
+    }
+
+    private static BlockFace faceBetween(Block from, Block to) {
+        int dx = to.getX() - from.getX();
+        int dz = to.getZ() - from.getZ();
+        if (Math.abs(dx) > Math.abs(dz)) return dx > 0 ? BlockFace.EAST : BlockFace.WEST;
+        return dz > 0 ? BlockFace.SOUTH : BlockFace.NORTH;
+    }
+
+    private static String stemKey(Block b) {
+        return b.getWorld().getUID() + "|" + b.getX() + "|" + b.getY() + "|" + b.getZ();
+    }
+
+    private void sparkle(Block b) {
+        b.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, b.getLocation().add(0.5, 0.5, 0.5),
+                8, 0.3, 0.3, 0.3, 0.0);
+    }
+
+    private static void consumeBoneMeal(Player p) {
+        ItemStack held = p.getInventory().getItemInMainHand();
+        if (held == null || held.getType() != Material.BONE_MEAL) return;
+        if (held.getAmount() <= 1) p.getInventory().setItemInMainHand(null);
+        else held.setAmount(held.getAmount() - 1);
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -797,6 +1030,7 @@ public final class XMA extends JavaPlugin implements Listener {
                     + " | смерть=" + (deathMessagesEnabled ? "вкл" : "выкл")
                     + " | двойн.двери=" + (doubleDoorsEnabled ? "вкл" : "выкл")
                     + " | автосейв=" + (autoSaveEnabled ? (autoSaveInterval / 1200) + "м" : "выкл")
+                    + " | костная мука=" + (boneMealEnabled ? "вкл" : "выкл")
                     + " | бедрок-TNT=" + (bedrockTntEnabled ? "вкл" : "выкл")
                     + " | крипер-гриф=" + (creeperGrief != null && creeperGrief.enabled() ? creeperGrief.mode() : "выкл")
                     + " | гаст-гриф=" + (ghastGrief != null && ghastGrief.enabled() ? ghastGrief.mode() : "выкл")

@@ -19,9 +19,12 @@ import java.util.List;
 /**
  * Отложенное восстановление блоков после взрыва (антигриф криперов/гастов).
  * Снимок состояния делается в момент события (блоки ещё стоят), само
- * восстановление — через delaySeconds, порциями blocksPerSecond блоков
- * в секунду. Восстанавливается BlockData (состояния), содержимое
- * контейнеров и текст табличек.
+ * восстановление — через delaySeconds; blocksPerSecond — именно СКОРОСТЬ
+ * (дробная доля блока каждый тик, а не пачка раз в секунду): блоки
+ * возвращаются плавно, по одному. Восстанавливается BlockData (состояния),
+ * содержимое контейнеров и текст табличек. Если в яму успела стечь вода
+ * или лава — они заменяются восстанавливаемым блоком; чужие поставленные
+ * блоки не трогаются.
  */
 final class GriefRepair {
     /** Снимок блока до разрушения. */
@@ -33,6 +36,8 @@ final class GriefRepair {
     private final List<Entry> queue = new ArrayList<>();
     private BukkitTask task;
     private int blocksPerSecond = 20;
+    /** Накопленная, но ещё не израсходованная доля блока (плавный темп). */
+    private double carry;
 
     GriefRepair(JavaPlugin plugin) {
         this.plugin = plugin;
@@ -60,18 +65,30 @@ final class GriefRepair {
             queue.add(new Entry(b.getLocation(), new Snapshot(b.getBlockData(), contents, lines), at));
         }
         if (task == null) {
+            carry = 0;
             task = new BukkitRunnable() {
                 @Override
                 public void run() {
                     tick();
                 }
-            }.runTaskTimer(plugin, 20L, 20L);
+            }.runTaskTimer(plugin, 1L, 1L);
         }
     }
 
     private void tick() {
+        if (queue.isEmpty()) {
+            if (task != null) {
+                task.cancel();
+                task = null;
+            }
+            carry = 0;
+            return;
+        }
         long now = System.currentTimeMillis();
-        int budget = blocksPerSecond;
+        carry += blocksPerSecond / 20.0; // блоков за тик → темп «в секунду»
+        int budget = (int) carry;
+        if (budget <= 0) return; // копим долю
+        carry -= budget;
         Iterator<Entry> it = queue.iterator();
         while (it.hasNext() && budget > 0) {
             Entry e = it.next();
@@ -80,15 +97,13 @@ final class GriefRepair {
             it.remove();
             budget--;
         }
-        if (queue.isEmpty() && task != null) {
-            task.cancel();
-            task = null;
-        }
     }
 
     private void restore(Entry e) {
         Block b = e.loc().getBlock();
-        if (b.getType() != Material.AIR) return; // место уже заняли — не трогаем
+        Material cur = b.getType();
+        // AIR — яма; WATER/LAVA — успела стечь. Всё остальное (чужие блоки) не трогаем.
+        if (cur != Material.AIR && cur != Material.WATER && cur != Material.LAVA) return;
         Snapshot s = e.snap();
         b.setBlockData(s.data(), false);
         BlockState st = b.getState();
