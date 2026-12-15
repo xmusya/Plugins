@@ -4,6 +4,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
+import org.bukkit.GameMode;
 import org.bukkit.GameRule;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -22,6 +23,8 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Ageable;
 import org.bukkit.entity.Creeper;
 import org.bukkit.entity.Entity;
@@ -40,6 +43,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
@@ -58,6 +62,7 @@ import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -149,6 +154,14 @@ public final class XMA extends JavaPlugin implements Listener {
     private boolean boneMealStemsEnabled;
     private int stemMinUses;
     private int stemMaxUses;
+
+    private boolean fortuneAxeEnabled;
+    private double fortuneChancePerLevel;
+    private int fortuneMinMult;
+    private int fortuneMaxMult;
+    /** Блоки, поставленные игроками (антидюп для Удачи на топоре): ключ — blockKey. */
+    private final Set<String> placedBlocks = new HashSet<>();
+    private File placedFile;
     /** Стебель (ключ: worldUID|x|y|z) → сколько раз удобрили и сколько надо до плода. */
     private final Map<String, StemProgress> stemProgress = new HashMap<>();
 
@@ -187,6 +200,8 @@ public final class XMA extends JavaPlugin implements Listener {
         int merged = ConfigMerge.merge(getDataFolder(), getResource("config.yml"));
         if (merged > 0) getLogger().info("config.yml: долито новых ключей — " + merged + " (копия в config.yml.bak)");
         loadSettings();
+        placedFile = new File(getDataFolder(), "placed-blocks.yml");
+        loadPlacedBlocks();
         deathMessages.load();
         griefRepair = new GriefRepair(this);
         getServer().getPluginManager().registerEvents(this, this);
@@ -203,6 +218,7 @@ public final class XMA extends JavaPlugin implements Listener {
     @Override
     public void onDisable() {
         stopTasks();
+        savePlacedBlocks();
         if (griefRepair != null) griefRepair.stop();
     }
 
@@ -291,6 +307,11 @@ public final class XMA extends JavaPlugin implements Listener {
         boneMealStemsEnabled = boneMealEnabled && c.getBoolean("bone-meal.stems.enabled", true);
         stemMinUses = Math.max(1, c.getInt("bone-meal.stems.min-uses", 2));
         stemMaxUses = Math.max(stemMinUses, c.getInt("bone-meal.stems.max-uses", 3));
+
+        fortuneAxeEnabled = c.getBoolean("fortune-axe.enabled", true);
+        fortuneChancePerLevel = Math.max(0.0, Math.min(1.0, c.getDouble("fortune-axe.chance-per-level", 0.25)));
+        fortuneMinMult = Math.max(1, c.getInt("fortune-axe.min-multiplier", 2));
+        fortuneMaxMult = Math.max(fortuneMinMult, c.getInt("fortune-axe.max-multiplier", 3));
 
         creeperGrief = readGriefCfg(c, "anti-creeper-grief");
         ghastGrief = readGriefCfg(c, "anti-ghast-grief");
@@ -739,6 +760,80 @@ public final class XMA extends JavaPlugin implements Listener {
         e.setCancelled(true);
     }
 
+    // ── удача на топоре: шанс ×25% за уровень → дроп ×(min..max) ────────
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onAxeFortune(BlockBreakEvent e) {
+        if (!fortuneAxeEnabled) return;
+        Player p = e.getPlayer();
+        if (p.getGameMode() == GameMode.CREATIVE) return;
+        ItemStack tool = p.getInventory().getItemInMainHand();
+        if (tool == null || !isAxe(tool.getType())) return;
+        if (tool.containsEnchantment(Enchantment.SILK_TOUCH)) return;
+        int level = tool.getEnchantmentLevel(Enchantment.FORTUNE);
+        if (level <= 0) return;
+        Block b = e.getBlock();
+        if (!worldOk(b.getWorld())) return;
+        if (placedBlocks.contains(blockKey(b))) return; // блок поставил игрок — без множителя (антидюп)
+        double chance = Math.min(1.0, level * fortuneChancePerLevel);
+        if (rng.nextDouble() >= chance) return;
+        int multiplier = fortuneMinMult + rng.nextInt(fortuneMaxMult - fortuneMinMult + 1);
+        if (multiplier <= 1) return;
+        List<ItemStack> drops = new ArrayList<>(b.getDrops(tool));
+        if (drops.isEmpty()) return;
+        Location at = b.getLocation().add(0.5, 0.5, 0.5);
+        World w = b.getWorld();
+        Bukkit.getScheduler().runTask(this, () -> {
+            for (ItemStack drop : drops) {
+                for (int i = 1; i < multiplier; i++) {
+                    w.dropItemNaturally(at, drop.clone());
+                }
+            }
+        });
+    }
+
+    private static boolean isAxe(Material type) {
+        String name = type.name();
+        return name.endsWith("_AXE") && !name.endsWith("PICKAXE");
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlaceTrack(BlockPlaceEvent e) {
+        Block b = e.getBlockPlaced();
+        if (b != null && worldOk(b.getWorld())) placedBlocks.add(blockKey(b));
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockBreakCleanup(BlockBreakEvent e) {
+        placedBlocks.remove(blockKey(e.getBlock()));
+    }
+
+    private static String blockKey(Block b) {
+        return b.getWorld().getUID() + "|" + b.getX() + "|" + b.getY() + "|" + b.getZ();
+    }
+
+    private void loadPlacedBlocks() {
+        placedBlocks.clear();
+        if (placedFile == null || !placedFile.exists()) return;
+        try {
+            placedBlocks.addAll(YamlConfiguration.loadConfiguration(placedFile).getStringList("blocks"));
+        } catch (Exception ex) {
+            getLogger().warning("placed-blocks.yml: " + ex.getMessage());
+        }
+    }
+
+    private void savePlacedBlocks() {
+        if (placedFile == null) return;
+        try {
+            getDataFolder().mkdirs();
+            YamlConfiguration y = new YamlConfiguration();
+            y.set("blocks", new ArrayList<>(placedBlocks));
+            y.save(placedFile);
+        } catch (Exception ex) {
+            getLogger().warning("placed-blocks.yml: " + ex.getMessage());
+        }
+    }
+
     // ── костная мука+: тростник, кактусы и стебли арбуза/тыквы ──────────
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -1031,6 +1126,7 @@ public final class XMA extends JavaPlugin implements Listener {
                     + " | двойн.двери=" + (doubleDoorsEnabled ? "вкл" : "выкл")
                     + " | автосейв=" + (autoSaveEnabled ? (autoSaveInterval / 1200) + "м" : "выкл")
                     + " | костная мука=" + (boneMealEnabled ? "вкл" : "выкл")
+                    + " | удача-топор=" + (fortuneAxeEnabled ? "вкл" : "выкл")
                     + " | бедрок-TNT=" + (bedrockTntEnabled ? "вкл" : "выкл")
                     + " | крипер-гриф=" + (creeperGrief != null && creeperGrief.enabled() ? creeperGrief.mode() : "выкл")
                     + " | гаст-гриф=" + (ghastGrief != null && ghastGrief.enabled() ? ghastGrief.mode() : "выкл")
