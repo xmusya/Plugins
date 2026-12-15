@@ -10,6 +10,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
+import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -833,7 +834,7 @@ public final class XMA extends JavaPlugin implements Listener {
         e.setCancelled(true);
     }
 
-    // ── удача на топоре: шанс ×25% за уровень → дроп ×(min..max) ────────
+    // ── удача на топоре: только блоки из #minecraft:logs, шанс ×25% за уровень → дроп ×(min..max) ──
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onAxeFortune(BlockBreakEvent e) {
@@ -847,6 +848,7 @@ public final class XMA extends JavaPlugin implements Listener {
         if (level <= 0) return;
         Block b = e.getBlock();
         if (!worldOk(b.getWorld())) return;
+        if (!Tag.LOGS.isTagged(b.getType())) return; // множитель — только для #minecraft:logs (брёвна/стебли/гифы и т.п.), кровать и пр. не дюпаются
         if (placedBlocks.contains(blockKey(b))) return; // блок поставил игрок — без множителя (антидюп)
         double chance = Math.min(1.0, level * fortuneChancePerLevel);
         if (rng.nextDouble() >= chance) return;
@@ -1199,7 +1201,7 @@ public final class XMA extends JavaPlugin implements Listener {
                     + " | двойн.двери=" + (doubleDoorsEnabled ? "вкл" : "выкл")
                     + " | автосейв=" + (autoSaveEnabled ? (autoSaveInterval / 1200) + "м" : "выкл")
                     + " | костная мука=" + (boneMealEnabled ? "вкл" : "выкл")
-                    + " | удача-топор=" + (fortuneAxeEnabled ? "вкл" : "выкл")
+                    + " | удача-топор(logs)=" + (fortuneAxeEnabled ? "вкл" : "выкл")
                     + " | снятие коры-обратно=" + (unstripEnabled ? "вкл" : "выкл")
                     + " | крафт=" + (craftingEnabled ? sandstoneOutput + "/" + trapdoorOutput : "выкл")
                     + " | бедрок-TNT=" + (bedrockTntEnabled ? "вкл" : "выкл")
