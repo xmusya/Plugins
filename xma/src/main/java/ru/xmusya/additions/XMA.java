@@ -17,6 +17,7 @@ import org.bukkit.block.BrewingStand;
 import org.bukkit.block.Hopper;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Directional;
+import org.bukkit.block.data.Orientable;
 import org.bukkit.block.data.Openable;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.command.Command;
@@ -159,6 +160,7 @@ public final class XMA extends JavaPlugin implements Listener {
     private double fortuneChancePerLevel;
     private int fortuneMinMult;
     private int fortuneMaxMult;
+    private boolean unstripEnabled;
     /** Блоки, поставленные игроками (антидюп для Удачи на топоре): ключ — blockKey. */
     private final Set<String> placedBlocks = new HashSet<>();
     private File placedFile;
@@ -312,6 +314,7 @@ public final class XMA extends JavaPlugin implements Listener {
         fortuneChancePerLevel = Math.max(0.0, Math.min(1.0, c.getDouble("fortune-axe.chance-per-level", 0.25)));
         fortuneMinMult = Math.max(1, c.getInt("fortune-axe.min-multiplier", 2));
         fortuneMaxMult = Math.max(fortuneMinMult, c.getInt("fortune-axe.max-multiplier", 3));
+        unstripEnabled = c.getBoolean("unstrip.enabled", true);
 
         creeperGrief = readGriefCfg(c, "anti-creeper-grief");
         ghastGrief = readGriefCfg(c, "anti-ghast-grief");
@@ -760,6 +763,38 @@ public final class XMA extends JavaPlugin implements Listener {
         e.setCancelled(true);
     }
 
+    // ── защита от мискликов: ПКМ по обтёсанному блоку — обратно в обычный ──
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onUnstrip(PlayerInteractEvent e) {
+        if (!unstripEnabled || e.getAction() != Action.RIGHT_CLICK_BLOCK) return;
+        EquipmentSlot slot = e.getHand();
+        if (slot != null && slot != EquipmentSlot.HAND) return;
+        Player p = e.getPlayer();
+        if (p.isSneaking()) return;
+        Block b = e.getClickedBlock();
+        if (b == null || !worldOk(b.getWorld())) return;
+        ItemStack held = p.getInventory().getItemInMainHand();
+        boolean emptyHand = held == null || held.getType() == Material.AIR;
+        if (!emptyHand && !isAxe(held.getType())) return; // с другим предметом в руке — не мешаем
+        Material stripped = b.getType();
+        String name = stripped.name();
+        if (!name.startsWith("STRIPPED_")) return;
+        Material original;
+        try {
+            original = Material.valueOf(name.substring("STRIPPED_".length()));
+        } catch (IllegalArgumentException ex) {
+            return;
+        }
+        if (!original.isBlock()) return;
+        BlockData newData = original.createBlockData();
+        if (b.getBlockData() instanceof Orientable old && newData instanceof Orientable orientable) {
+            orientable.setAxis(old.getAxis());
+        }
+        b.setBlockData(newData, false);
+        e.setCancelled(true);
+    }
+
     // ── удача на топоре: шанс ×25% за уровень → дроп ×(min..max) ────────
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -1127,6 +1162,7 @@ public final class XMA extends JavaPlugin implements Listener {
                     + " | автосейв=" + (autoSaveEnabled ? (autoSaveInterval / 1200) + "м" : "выкл")
                     + " | костная мука=" + (boneMealEnabled ? "вкл" : "выкл")
                     + " | удача-топор=" + (fortuneAxeEnabled ? "вкл" : "выкл")
+                    + " | снятие коры-обратно=" + (unstripEnabled ? "вкл" : "выкл")
                     + " | бедрок-TNT=" + (bedrockTntEnabled ? "вкл" : "выкл")
                     + " | крипер-гриф=" + (creeperGrief != null && creeperGrief.enabled() ? creeperGrief.mode() : "выкл")
                     + " | гаст-гриф=" + (ghastGrief != null && ghastGrief.enabled() ? ghastGrief.mode() : "выкл")
