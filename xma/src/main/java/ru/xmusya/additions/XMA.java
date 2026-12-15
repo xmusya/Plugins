@@ -8,6 +8,7 @@ import org.bukkit.GameMode;
 import org.bukkit.GameRule;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.block.Block;
@@ -58,6 +59,8 @@ import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerShearEntityEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.Recipe;
+import org.bukkit.inventory.ShapedRecipe;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
@@ -161,6 +164,9 @@ public final class XMA extends JavaPlugin implements Listener {
     private int fortuneMinMult;
     private int fortuneMaxMult;
     private boolean unstripEnabled;
+    private boolean craftingEnabled;
+    private int sandstoneOutput;
+    private int trapdoorOutput;
     /** Блоки, поставленные игроками (антидюп для Удачи на топоре): ключ — blockKey. */
     private final Set<String> placedBlocks = new HashSet<>();
     private File placedFile;
@@ -204,6 +210,7 @@ public final class XMA extends JavaPlugin implements Listener {
         loadSettings();
         placedFile = new File(getDataFolder(), "placed-blocks.yml");
         loadPlacedBlocks();
+        applyCraftingTweaks();
         deathMessages.load();
         griefRepair = new GriefRepair(this);
         getServer().getPluginManager().registerEvents(this, this);
@@ -315,6 +322,9 @@ public final class XMA extends JavaPlugin implements Listener {
         fortuneMinMult = Math.max(1, c.getInt("fortune-axe.min-multiplier", 2));
         fortuneMaxMult = Math.max(fortuneMinMult, c.getInt("fortune-axe.max-multiplier", 3));
         unstripEnabled = c.getBoolean("unstrip.enabled", true);
+        craftingEnabled = c.getBoolean("crafting.enabled", true);
+        sandstoneOutput = Math.max(1, c.getInt("crafting.sandstone-output", 4));
+        trapdoorOutput = Math.max(1, c.getInt("crafting.wooden-trapdoor-output", 4));
 
         creeperGrief = readGriefCfg(c, "anti-creeper-grief");
         ghastGrief = readGriefCfg(c, "anti-ghast-grief");
@@ -763,6 +773,34 @@ public final class XMA extends JavaPlugin implements Listener {
         e.setCancelled(true);
     }
 
+    // ── крафт-твики: выход песчаника и деревянных люков ─────────────────
+
+    private void applyCraftingTweaks() {
+        if (!craftingEnabled) return;
+        tweakRecipe(NamespacedKey.minecraft("sandstone"), sandstoneOutput);
+        for (Material m : Material.values()) {
+            String name = m.name();
+            if (!name.endsWith("_TRAPDOOR") || m == Material.IRON_TRAPDOOR) continue;
+            tweakRecipe(NamespacedKey.minecraft(name.toLowerCase(Locale.ROOT)), trapdoorOutput);
+        }
+    }
+
+    /** Перерегистрировать shaped-рецепт с другим выходом (форма и ингредиенты — те же). */
+    private void tweakRecipe(NamespacedKey key, int output) {
+        if (output <= 1) return;
+        Recipe old = Bukkit.getRecipe(key);
+        if (!(old instanceof ShapedRecipe shaped)) return;
+        ItemStack result = shaped.getResult();
+        if (result == null || result.getAmount() == output) return;
+        ShapedRecipe renewed = new ShapedRecipe(key, new ItemStack(result.getType(), output));
+        renewed.shape(shaped.getShape());
+        for (Map.Entry<Character, ItemStack> e : shaped.getIngredientMap().entrySet()) {
+            if (e.getValue() != null) renewed.setIngredient(e.getKey(), e.getValue());
+        }
+        Bukkit.removeRecipe(key);
+        Bukkit.addRecipe(renewed);
+    }
+
     // ── защита от мискликов: ПКМ по обтёсанному блоку — обратно в обычный ──
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -1163,6 +1201,7 @@ public final class XMA extends JavaPlugin implements Listener {
                     + " | костная мука=" + (boneMealEnabled ? "вкл" : "выкл")
                     + " | удача-топор=" + (fortuneAxeEnabled ? "вкл" : "выкл")
                     + " | снятие коры-обратно=" + (unstripEnabled ? "вкл" : "выкл")
+                    + " | крафт=" + (craftingEnabled ? sandstoneOutput + "/" + trapdoorOutput : "выкл")
                     + " | бедрок-TNT=" + (bedrockTntEnabled ? "вкл" : "выкл")
                     + " | крипер-гриф=" + (creeperGrief != null && creeperGrief.enabled() ? creeperGrief.mode() : "выкл")
                     + " | гаст-гриф=" + (ghastGrief != null && ghastGrief.enabled() ? ghastGrief.mode() : "выкл")
